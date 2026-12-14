@@ -45,7 +45,7 @@ try {
     $prefix = $selected.Prefix
     Write-Host "Python: $exe"
     $env:PYTHONUTF8 = '1'
-    & $exe @prefix -m backend.server
+    & $exe @prefix -m backend.supervisor
     exit $LASTEXITCODE
 } catch {
     [Console]::Error.WriteLine($_.Exception.Message)

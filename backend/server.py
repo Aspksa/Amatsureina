@@ -1,4 +1,5 @@
 import json
+import faulthandler
 import logging
 from logging.handlers import RotatingFileHandler
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -9,7 +10,7 @@ import secrets
 import threading
 import time
 from urllib.request import build_opener, ProxyHandler
-from . import core, bootstrap
+from . import core, bootstrap, backups, diagnostics
 
 DIST = core.ROOT / "dist"
 
@@ -37,6 +38,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(200, {"token": self.server.instance_token})
             elif self.path == "/api/health":
                 self.json(200, core.health())
+            elif self.path == "/api/diagnostics":
+                self.json(200, self.server.diagnostics.snapshot())
             elif self.path == "/api/events":
                 self.json(200, core.events())
             else:
@@ -103,62 +106,112 @@ def open_existing():
     return False
 
 
-def maintenance_loop(stop):
+CRASH = core.DATA / "running.json"
+
+def backup_check(status):
+    try:
+        path = backups.create_backup()
+        status.set("backup", True, path.name)
+    except Exception as exc:
+        status.set("backup", False, str(exc))
+        logging.exception("Backup failed; original database left untouched")
+
+
+def maintenance_loop(stop, status):
     while not stop.wait(24 * 60 * 60):
         try:
             core.maintain()
+            status.set("sqlite", True, "Integrity and maintenance OK")
             core.record_event("maintenance", "SQLite maintenance completed")
-        except Exception:
+        except Exception as exc:
+            status.set("sqlite", False, str(exc))
             logging.exception("SQLite periodic maintenance failed")
+        backup_check(status)
 
 
 def main():
+    status = diagnostics.Diagnostics()
     if sys.version_info < (3, 11):
         raise RuntimeError("Python 3.11+ required")
     core.DATA.mkdir(parents=True, exist_ok=True)
     lock = acquire_lock()
     if lock is None:
         if not open_existing():
-            raise RuntimeError("Another instance holds the lock but is not responding. Check its console and data/core.log.")
+            raise RuntimeError("Another instance holds the lock but is not responding. Check data/core.log.")
         return
+    stack_file = None
+    watchdog_armed = False
     try:
         STATE.unlink(missing_ok=True)
         logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
                             handlers=[RotatingFileHandler(core.DATA / "core.log", maxBytes=1_000_000,
                                                           backupCount=3, encoding="utf-8")])
-        print("Checking source SHA-256 and frontend...", flush=True)
+        stack_path = core.DATA / "hang.log"
+        if stack_path.exists() and stack_path.stat().st_size > 2_000_000:
+            os.replace(stack_path, core.DATA / "hang.previous.log")
+        stack_file = stack_path.open("ab", buffering=0)
+        faulthandler.dump_traceback_later(120, repeat=True, file=stack_file)
+        watchdog_armed = True
+        status.recovered = CRASH.exists()
+        if status.recovered:
+            logging.warning("Previous run did not exit cleanly; checking database and build")
+        bootstrap.atomic_json(CRASH, {"pid": os.getpid(), "ready": False})
+        status.begin("environment")
+        status.set("environment", True, diagnostics.environment())
+        status.begin("source")
         bootstrap.verify_sources()
+        status.set("source", True, "SHA-256 OK")
+        status.begin("frontend")
         bootstrap.prepare_frontend()
-        print("Checking SQLite integrity...", flush=True)
+        status.set("frontend", True, "Build verified")
+        status.begin("sqlite")
         if core.DB.exists():
             core.check_integrity(full=True)
         core.initialize()
         core.maintain(full=True)
+        status.set("sqlite", True, "Integrity and maintenance OK")
         core.record_event("maintenance", "SQLite integrity and maintenance OK")
+        if status.recovered:
+            core.record_event("recovery", "Unclean shutdown detected; database and build checked")
+        status.begin("backup")
+        backup_check(status)
+        status.begin("http")
         with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
             server.instance_token = secrets.token_hex(32)
+            server.diagnostics = status
             url = f"http://127.0.0.1:{server.server_port}/"
             bootstrap.atomic_json(STATE, {"port": server.server_port, "token": server.instance_token})
             core.record_event("startup", "Core started")
+            status.ready()
+            bootstrap.atomic_json(CRASH, {"pid": os.getpid(), "ready": True})
+            faulthandler.cancel_dump_traceback_later()
+            watchdog_armed = False
             stop = threading.Event()
-            worker = threading.Thread(target=maintenance_loop, args=(stop,), daemon=True)
+            worker = threading.Thread(target=maintenance_loop, args=(stop, status), daemon=True)
+            watcher = threading.Thread(target=diagnostics.watch, args=(stop, status, url, stack_file), daemon=True)
             worker.start()
-            print(f"Amatsureina {core.VERSION}: {url}", flush=True)
+            watcher.start()
+            print(f"Amatsureina {core.VERSION}: {url} ({status.startup_ms} ms)", flush=True)
             print("Ctrl+C to stop.", flush=True)
             try:
-                # The server must serve requests even if the browser launcher blocks.
                 threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
                 server.serve_forever()
             except KeyboardInterrupt:
                 pass
             finally:
                 stop.set()
-                worker.join(timeout=3)
-                core.record_event("shutdown", "Core stopped")
+                watcher.join(timeout=5)
+                worker.join(timeout=5)
+            core.record_event("shutdown", "Core stopped")
+        CRASH.unlink(missing_ok=True)
     except Exception:
-        logging.exception("Core startup/runtime failure")
+        logging.exception("Core failure during %s", status.stage)
         raise
     finally:
+        if watchdog_armed:
+            faulthandler.cancel_dump_traceback_later()
+        if stack_file is not None:
+            stack_file.close()
         STATE.unlink(missing_ok=True)
         lock.close()
 
