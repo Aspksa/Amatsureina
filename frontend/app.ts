@@ -13,15 +13,15 @@ function label(x:number,y:number,text:string,attrs:Record<string,string|number>=
  const n=svg("text",{x,y,"text-anchor":"middle",...attrs});n.textContent=text;return n;
 }
 async function request<T>(path:string,body?:object):Promise<T>{
- const res=await fetch(path,{cache:"no-store",signal:AbortSignal.timeout(10000),...(body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})});if(!res.ok){const detail=await res.json().catch(()=>({}));throw Error(detail.error??("HTTP "+res.status));}return await res.json() as T;
+ const res=await fetch(path,{cache:"no-store",signal:AbortSignal.timeout(path.startsWith("/api/cloud/")&&body!==undefined?110000:10000),...(body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})});if(!res.ok){const detail=await res.json().catch(()=>({}));throw Error(detail.error??("HTTP "+res.status));}return await res.json() as T;
 }
 const spheres=[
-{id:"soul",name:"Душа",color:"#f6d575",desc:"Личность и ценности. Модель личности пока не подключена."},
-{id:"agents",name:"Агенты",color:"#efa66d",desc:"Реестр агентов. Исполнитель задач пока не подключён."},
-{id:"skills",name:"Скилы",color:"#ef678b",desc:"Реестр навыков. Выполнение и обучение пока не подключены."},
+{id:"soul",name:"Душа",color:"#f6d575",desc:"Личность и ценности. ИИ-помощник формирует черновики характера и ценностей."},
+{id:"agents",name:"Агенты",color:"#efa66d",desc:"Реестр агентов. ИИ-помощник анализирует задачи и составляет планы."},
+{id:"skills",name:"Скилы",color:"#ef678b",desc:"Реестр навыков. ИИ-помощник формирует черновики навыков."},
 {id:"memory",name:"Память",color:"#78c9b0",desc:"Долговременное хранилище. Автоматический поиск пока не подключён."},
 {id:"history",name:"История чата",color:"#b79aef",desc:"Сохранённые диалоги. Выбери разговор для открытия слева."},
-{id:"chat",name:"Чат",color:"#92c4f7",desc:"Локальные сообщения. Генерация ответов пока не подключена."},
+{id:"chat",name:"Чат",color:"#92c4f7",desc:"Локальные сообщения. Ответы через выбранную модель Cloud.ru."},
 {id:"vk",name:"Группы ВК",color:"#468cfe",desc:"Локальный реестр сообществ. VK API пока не подключён."}];
 let current:number|null=null, chats:Chat[]=[], counts:Record<string,number>={}, selected="core", zoom=1,cx=320,cy=320,detailEpoch=0,chatEpoch=0;
 const nodes=new Map<string,SVGElement>(),numbers=new Map<string,SVGElement>();
@@ -205,7 +205,7 @@ async function showDetail(id:string){selected=id;const epoch=++detailEpoch;for(c
  else if(id==="vk"){const data=await request<VkGroup[]>("/api/vk/groups");if(epoch!==detailEpoch)return;renderVk(list,data);}
  else if(id==="chat")list.append(item("Текущий диалог",el("chat-title").textContent??""));
  else if(id==="core"){const h=await request<Health>("/api/health");if(epoch===detailEpoch)list.append(item("Core "+h.version,"SQLite · схема "+h.schema));}
- else{const data=await request<Entry[]>("/api/entries?category="+id);if(epoch!==detailEpoch)return;for(const e of data)list.append(item(e.title,e.content));if(!data.length)list.append(item("Записей пока нет"));}
+ else{const data=await request<Entry[]>("/api/entries?category="+id);if(epoch!==detailEpoch)return;if(id==="agents"||id==="skills"||id==="soul")moduleForm(list,id);for(const e of data)list.append(item(e.title,e.content));if(!data.length)list.append(item("Записей пока нет"));}
  }catch(e){if(epoch===detailEpoch)list.append(item("Ошибка загрузки",String(e)));}}
 function render(data:Message[]){const list=el("messages");list.replaceChildren();if(!data.length){const p=document.createElement("p");p.className="empty";p.textContent="Начни разговор. Сообщения сохраняются локально.";list.append(p);}for(const m of data){const block=document.createElement("article");block.className="message "+m.role;const a=document.createElement("small");a.textContent=m.role==="user"?"Ты":"Amatsureina";const p=document.createElement("p");p.textContent=m.content;block.append(a,p);list.append(block);}list.scrollTop=list.scrollHeight;}
 async function reloadChats(){chats=await request<Chat[]>("/api/conversations");}
@@ -220,7 +220,47 @@ for(const s of spheres){const b=document.createElement("button");b.className="le
 el("plus").addEventListener("click",()=>{manualCamera=true;setZoom(zoom*1.25);});el("minus").addEventListener("click",()=>{manualCamera=true;setZoom(zoom/1.25);});el("reset").addEventListener("click",()=>{manualCamera=false;setZoom(.9);});
 graph.addEventListener("wheel",e=>{e.preventDefault();manualCamera=true;const p=graph.createSVGPoint();p.x=e.clientX;p.y=e.clientY;const m=graph.getScreenCTM();if(m){const q=p.matrixTransform(m.inverse()),n=Math.min(20,Math.max(.65,zoom*(e.deltaY<0?1.15:1/1.15)));cx=q.x+(cx-q.x)*zoom/n;cy=q.y+(cy-q.y)*zoom/n;setZoom(n);}}, {passive:false});
 el("full").addEventListener("click",()=>{const p=document.fullscreenElement?document.exitFullscreen():el("universe").requestFullscreen();void p.catch(e=>{el("detail-description").textContent=String(e);});});
-el("settings").addEventListener("click",()=>{(el("diagnostic") as HTMLDialogElement).showModal();void diagnostics();});el("close").addEventListener("click",()=> (el("diagnostic") as HTMLDialogElement).close());el("refresh").addEventListener("click",()=>void diagnostics());
+type CloudRole="chat"|"agents"|"skills"|"soul";
+type CloudSettings={has_key:boolean;models:Partial<Record<CloudRole,string>>;catalog:string[];max_tokens:number;secure_storage:boolean};
+const cloudRoles:CloudRole[]=["chat","agents","skills","soul"];
+let cloudSettings:CloudSettings={has_key:false,models:{},catalog:[],max_tokens:1800,secure_storage:false};
+let cloudBusy=false;
+function cloudPaint(config:CloudSettings){
+ cloudSettings=config;
+ el("key-state").textContent=config.has_key?"Ключ сохранён (проверка доступа — кнопкой ниже)":config.secure_storage?"Ключ не сохранён":"Хранение ключа требует Windows";
+ for(const role of cloudRoles){
+  const select=el("model-"+role) as HTMLSelectElement;select.replaceChildren();
+  const off=document.createElement("option");off.value="";off.textContent="Не подключено";select.append(off);
+  for(const name of config.catalog){const opt=document.createElement("option");opt.value=name;opt.textContent=name;select.append(opt);}
+  select.value=config.models[role]??"";
+ }
+ el("cloud-chat-status").textContent=config.has_key&&config.models.chat?"Cloud.ru · "+config.models.chat:"Локальный режим · ИИ не настроен";
+}
+async function cloudRefresh(){cloudPaint(await request<CloudSettings>("/api/cloud/settings"));}
+async function cloudAction(fn:()=>Promise<CloudSettings>,message:string){
+ if(cloudBusy)return;cloudBusy=true;const status=el("cloud-status");status.textContent="Выполняется…";
+ const controls=Array.from(el("cloud-settings").querySelectorAll("button,input,select")).filter(n=>n.id!=="cloud-close") as (HTMLButtonElement|HTMLInputElement|HTMLSelectElement)[];
+ for(const c of controls)c.disabled=true;
+ try{cloudPaint(await fn());status.textContent=message;}catch(e){status.textContent=String(e);}finally{for(const c of controls)c.disabled=false;cloudBusy=false;}
+}
+function moduleForm(list:HTMLElement,role:CloudRole){
+ const form=document.createElement("form");form.className="module-ai";
+ const model=cloudSettings.models[role];const hint=document.createElement("p");hint.textContent=model?"Cloud.ru · "+model+" · результат сохраняется как черновик":"Выбери модель этого модуля в настройках";form.append(hint);
+ const input=document.createElement("textarea");input.placeholder=role==="agents"?"Задача для ИИ-агента":role==="skills"?"Какой навык разработать?":"Какую черту личности проработать?";input.maxLength=16000;input.required=true;input.setAttribute("aria-label","Запрос к модели");
+ const send=document.createElement("button");send.type="submit";send.textContent="Создать черновик через ИИ";send.disabled=!(cloudSettings.has_key&&model);
+ const status=document.createElement("p");status.setAttribute("role","status");form.append(input,send,status);list.append(form);
+ form.addEventListener("submit",async e=>{e.preventDefault();if(send.disabled||!input.value.trim())return;if(!confirm("Отправить запрос в Cloud.ru ("+model+")? Возможна оплата токенов. Черновик будет сохранён в SQLite."))return;send.disabled=true;status.textContent="Модель готовит черновик…";try{const result=await request<{text:string;model:string}>("/api/cloud/module",{role,text:input.value,approved:true});status.textContent="Черновик сохранён";form.after(item("Ответ · "+result.model,result.text));await update();}catch(e){status.textContent=String(e);}finally{send.disabled=false;}});
+}
+el("settings").addEventListener("click",()=>{(el("cloud-settings") as HTMLDialogElement).showModal();void cloudRefresh().catch(e=>{el("cloud-status").textContent=String(e);});});
+el("cloud-close").addEventListener("click",()=>{(el("cloud-settings") as HTMLDialogElement).close();});
+el("cloud-settings").addEventListener("close",()=>{(el("cloud-key") as HTMLInputElement).value="";if(["agents","skills","soul"].includes(selected))void showDetail(selected);});
+el("cloud-key-form").addEventListener("submit",e=>{e.preventDefault();const input=el("cloud-key") as HTMLInputElement;const key=input.value;input.value="";void cloudAction(()=>request<CloudSettings>("/api/cloud/key",{key}),"Ключ зашифрован и сохранён. Загрузи доступные модели.");});
+el("cloud-remove").addEventListener("click",()=>{if(confirm("Удалить сохранённый ключ и выбранные модели?"))void cloudAction(()=>request<CloudSettings>("/api/cloud/key/remove",{}),"Ключ удалён из текущих настроек.");});
+el("cloud-models").addEventListener("click",()=>void cloudAction(()=>request<CloudSettings>("/api/cloud/models",{}),"Список моделей получен от Cloud.ru."));
+el("cloud-model-form").addEventListener("submit",e=>{e.preventDefault();const models=Object.fromEntries(cloudRoles.map(role=>[role,(el("model-"+role) as HTMLSelectElement).value]));void cloudAction(()=>request<CloudSettings>("/api/cloud/settings",{models}),"Модели сохранены.");});
+el("open-diagnostics").addEventListener("click",()=>{(el("cloud-settings") as HTMLDialogElement).close();(el("diagnostic") as HTMLDialogElement).showModal();void diagnostics();});
+void cloudRefresh().catch(()=>{});
+el("close").addEventListener("click",()=> (el("diagnostic") as HTMLDialogElement).close());el("refresh").addEventListener("click",()=>void diagnostics());
 el("new-chat").addEventListener("click",async()=>{const b=el("new-chat") as HTMLButtonElement;if(b.disabled)return;b.disabled=true;try{const c=await request<Chat>("/api/conversations",{});await reloadChats();await openChat(c.id);await update();if(selected==="history")await showDetail("history");}catch(e){el("chat-status").textContent=String(e);}finally{b.disabled=false;}});
-el("composer").addEventListener("submit",async e=>{e.preventDefault();const input=el("message") as HTMLTextAreaElement,b=el("send") as HTMLButtonElement;if(b.disabled||!input.value.trim())return;b.disabled=true;const content=input.value;try{let id=current;if(id===null){const c=await request<Chat>("/api/conversations",{});id=c.id;}await request("/api/messages",{id,content});if(input.value===content)input.value="";await reloadChats();await openChat(id);el("chat-status").textContent="Сообщение сохранено. ИИ не подключён.";await update();if(selected==="history")await showDetail("history");}catch(err){el("chat-status").textContent=String(err);}finally{b.disabled=false;}});
+el("composer").addEventListener("submit",async e=>{e.preventDefault();const input=el("message") as HTMLTextAreaElement,b=el("send") as HTMLButtonElement;if(b.disabled||!input.value.trim())return;b.disabled=true;const content=input.value;const model=cloudSettings.has_key?cloudSettings.models.chat:undefined;if(model&&!confirm("Отправить сообщение и до 20 предыдущих сообщений этого чата в Cloud.ru ("+model+")? Возможна оплата токенов.")){b.disabled=false;return;}try{let id=current;if(id===null){const c=await request<Chat>("/api/conversations",{});id=c.id;}if(model){el("chat-status").textContent="Cloud.ru готовит ответ…";await request("/api/cloud/chat",{id,text:content,approved:true});}else await request("/api/messages",{id,content});if(input.value===content)input.value="";await reloadChats();await openChat(id);el("chat-status").textContent=model?"Ответ Cloud.ru сохранён.":"Сообщение сохранено локально. Выбери модель в настройках.";await update();if(selected==="history")await showDetail("history");}catch(err){el("chat-status").textContent=String(err);}finally{b.disabled=false;}});
 void(async()=>{try{await reloadChats();const saved=Number(localStorage.getItem("amatsureina-current"));const first=chats.find(c=>c.id===saved)??chats[0];if(first)await openChat(first.id);else render([]);}catch(e){el("chat-status").textContent=String(e);}await update();})();setInterval(()=>void update(),10000);

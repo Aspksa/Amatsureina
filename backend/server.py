@@ -10,7 +10,7 @@ import secrets
 import threading
 import time
 from urllib.request import build_opener, ProxyHandler
-from . import core, bootstrap, backups, diagnostics, universe, atlas, vk_groups
+from . import core, bootstrap, backups, diagnostics, universe, atlas, vk_groups, cloud
 from urllib.parse import urlsplit, parse_qs
 
 DIST = core.ROOT / "dist"
@@ -49,6 +49,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(200, atlas.activity(after))
             elif self.path == "/api/vk/groups":
                 self.json(200, vk_groups.groups())
+            elif self.path == "/api/cloud/settings":
+                self.json(200, cloud.status())
             elif self.path == "/api/universe":
                 self.json(200, universe.overview())
             elif self.path == "/api/conversations":
@@ -93,7 +95,19 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(length))
             if not isinstance(body, dict):
                 raise ValueError("Object required")
-            if self.path == "/api/atlas/layout":
+            if self.path == "/api/cloud/key":
+                self.json(200, cloud.save_key(body["key"]))
+            elif self.path == "/api/cloud/key/remove":
+                self.json(200, cloud.delete_key())
+            elif self.path == "/api/cloud/models":
+                self.json(200, cloud.catalog())
+            elif self.path == "/api/cloud/settings":
+                self.json(200, cloud.save_models(body["models"]))
+            elif self.path == "/api/cloud/chat":
+                self.json(201, cloud.chat(body["id"], body["text"], body.get("approved")))
+            elif self.path == "/api/cloud/module":
+                self.json(201, cloud.run_module(body["role"], body["text"], body.get("approved")))
+            elif self.path == "/api/atlas/layout":
                 self.json(200, atlas.save_layout(body["positions"]))
             elif self.path == "/api/vk/groups":
                 self.json(201, vk_groups.add_group(body["url"], body.get("title", "")))
