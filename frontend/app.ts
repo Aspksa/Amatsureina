@@ -32,6 +32,21 @@ const crossPairs=[["soul","agents"],["skills","agents"],["chat","memory"],["soul
 const layers=new Map<string,SVGElement>(),clusterLinks=new Map<string,SVGElement>();
 const rendered=new Map<string,string>();
 let graphRevision=0;
+let innerId:string|null=null;
+const innerRecords=new Map<string,GraphRecord[]>();
+function closeInner(){innerId=null;graph.classList.remove("inner-mode");document.getElementById("inner-world")?.remove();el("atlas-back").hidden=true;el("atlas-enter").hidden=selected==="core";manualCamera=false;setZoom(1);}
+function drawInner(id:string){
+ const s=spheres.find(s=>s.id===id);if(!s)return;
+ document.getElementById("inner-world")?.remove();
+ const world=svg("g",{id:"inner-world"});graph.append(world);
+ const records=innerRecords.get(id)??[];
+ world.append(svg("circle",{cx:320,cy:320,r:262,stroke:s.color,"stroke-width":.6,fill:"none",opacity:.18}),svg("circle",{cx:320,cy:320,r:164,stroke:s.color,"stroke-width":.5,fill:"none",opacity:.24}),svg("circle",{cx:320,cy:320,r:86,fill:"url(#glow-"+id+")"}),svg("circle",{cx:320,cy:320,r:6,fill:"#fff"}),label(320,355,s.name,{fill:s.color,"font-size":19}),label(320,378,records.length+" отображаемых записей",{fill:"#b5ada0","font-size":11}));
+ const points=records.map((r,i)=>{const a=i*2.399963,rad=100+Math.sqrt(i+1)*20;return {r,x:320+Math.cos(a)*rad,y:320+Math.sin(a)*rad*.9};});
+ for(const [i,p] of points.entries()){const parent=i<3?{x:320,y:320}:points[Math.floor((i-3)/2)];world.append(svg("line",{x1:parent.x,y1:parent.y,x2:p.x,y2:p.y,stroke:s.color,class:"record-link"}));}
+ for(const p of points){const g=svg("g",{transform:"translate("+p.x+" "+p.y+")",class:"inner-record",tabindex:0,role:"button","aria-label":p.r.title});g.append(svg("circle",{r:29,fill:"url(#glow-"+id+")"}),svg("circle",{r:3.5,fill:"#fff9df"}),label(0,17,p.r.title.replace(/\s+/g," ").slice(0,18),{fill:s.color,"font-size":8,class:"inner-label"}));const title=svg("title");title.textContent=p.r.title;g.append(title);const inspect=()=>{el("detail-title").textContent=p.r.title.slice(0,120);el("detail-items").replaceChildren(item("Запись",p.r.title));if(id==="chat"&&p.r.kind==="conversation")void openChat(p.r.id);};g.addEventListener("click",inspect);g.addEventListener("keydown",e=>{if((e as KeyboardEvent).key==="Enter")inspect();});world.append(g);}
+ if(!records.length)world.append(label(320,416,"Записей пока нет",{fill:"#a39a88","font-size":12}));
+}
+function enterInner(id:string){if(id==="core")return;innerId=id;graph.classList.add("inner-mode");el("atlas-back").hidden=false;el("atlas-enter").hidden=true;manualCamera=true;setZoom(1);drawInner(id);}
 function initGraph(){
  const defs=svg("defs");
  for(const [id,color] of [["core","#f8f2de"],...spheres.map(s=>[s.id,s.color])]){
@@ -69,7 +84,7 @@ function initGraph(){
   tag.append(svg("rect",{x:-w/2,y:-10,width:w,height:20,rx:2,fill:"#100e0b",stroke:s.color,class:"tag-bg"}),label(0,4,s.name,{fill:s.color,class:"sphere-name"}));g.append(tag);
   const number=label(0,58,"—",{class:"sphere-count"});g.append(number);numbers.set(s.id,number);
   const title=svg("title");title.textContent=s.name+" — "+s.desc;g.append(title);
-  g.addEventListener("click",()=>void showDetail(s.id));g.addEventListener("keydown",e=>{const k=(e as KeyboardEvent).key;if(k==="Enter"||k===" "){e.preventDefault();void showDetail(s.id);}});
+  g.addEventListener("click",()=>void showDetail(s.id));g.addEventListener("dblclick",()=>enterInner(s.id));g.addEventListener("keydown",e=>{const k=(e as KeyboardEvent).key;if(k==="Enter"||k===" "){e.preventDefault();void showDetail(s.id);}});
   graph.append(g);nodes.set(s.id,g);
  }
  const core=svg("g",{transform:"translate("+origin.join(" ")+")",tabindex:0,role:"button","aria-label":"Ядро",class:"core-node"});
@@ -78,6 +93,7 @@ function initGraph(){
 }
 type GraphRecord={id:number;title:string;kind?:"conversation"|"message"};
 function renderCluster(id:string,items:GraphRecord[]){
+ innerRecords.set(id,items);if(innerId===id)drawInner(id);
  const signature=JSON.stringify(items);if(rendered.get(id)===signature)return;rendered.set(id,signature);
  const color=spheres.find(s=>s.id===id)!.color,layer=layers.get(id)!,lines=clusterLinks.get(id)!;
  const prior=previousIds.get(id),next=new Set(items.map(x=>x.id));previousIds.set(id,next);
@@ -176,6 +192,7 @@ graph.addEventListener("pointerup",endDrag);graph.addEventListener("pointercance
 type Activity={id:number;source:string;target:string;kind:string;message:string};
 let cursor:number|null=null,activityBusy=false;
 function flashActivity(e:Activity){
+ if(e.kind.startsWith("cloud_")){const stage=e.kind.slice(6);const role=e.source==="core"?e.target:e.source;paintPhase(role,stage,e.message);}
  e={...e,source:e.source==="history"?"chat":e.source,target:e.target==="history"?"chat":e.target};
  el("process").textContent=e.message;for(const id of [e.source,e.target]){const n=nodes.get(id);if(n){n.classList.toggle("module-error",e.kind==="error"&&id===e.target);if(e.kind==="recovered")n.classList.remove("module-error");n.classList.remove("pulse");void n.getBoundingClientRect();n.classList.add("pulse");}}
  const a=e.source==="core"?origin:positions[e.source],b=e.target==="core"?origin:positions[e.target];if(!a||!b||e.source===e.target)return;
@@ -206,7 +223,7 @@ function renderVk(list:HTMLElement,data:VkGroup[]){
  }
  search.addEventListener("input",draw);draw();
 }
-async function showDetail(id:string){selected=id;const epoch=++detailEpoch;for(const [k,g] of nodes)g.classList.toggle("selected",k===id);graph.classList.toggle("has-selection",id!=="core");for(const s of spheres)document.getElementById("link-"+s.id)?.classList.toggle("selected-link",s.id===id);const s=spheres.find(x=>x.id===id);el("detail-title").textContent=s?s.name+" · "+((counts[id]??0)+(id==="chat"?(counts.history??0):0)):"Ядро Amatsureina";el("detail-description").textContent=s?.desc??"Единая SQLite · шесть связанных сфер";const list=el("detail-items");list.replaceChildren();try{
+async function showDetail(id:string){if(innerId&&innerId!==id)closeInner();selected=id;el("atlas-enter").hidden=id==="core"||innerId!==null;const epoch=++detailEpoch;for(const [k,g] of nodes)g.classList.toggle("selected",k===id);graph.classList.toggle("has-selection",id!=="core");for(const s of spheres)document.getElementById("link-"+s.id)?.classList.toggle("selected-link",s.id===id);const s=spheres.find(x=>x.id===id);el("detail-title").textContent=s?s.name+" · "+((counts[id]??0)+(id==="chat"?(counts.history??0):0)):"Ядро Amatsureina";el("detail-description").textContent=s?.desc??"Единая SQLite · шесть связанных сфер";const list=el("detail-items");list.replaceChildren();try{
  if(id==="chat"){
  const data=await request<Chat[]>("/api/conversations");if(epoch!==detailEpoch)return;
  list.append(item("Текущий диалог",el("chat-title").textContent??""),item("История", (counts.history??data.length)+" диалогов · "+(counts.chat??0)+" сообщений"));
@@ -225,6 +242,7 @@ async function openChat(id:number){const epoch=++chatEpoch;try{const data=await 
 async function update(){try{const [h,u]=await Promise.all([request<Health>("/api/health"),request<Overview>("/api/universe")]);for(const s of spheres){const n=(u.counts[s.id]??0)+(s.id==="chat"?(u.counts.history??0):0);const g=nodes.get(s.id)!;numbers.get(s.id)!.textContent=String(n);g.classList.toggle("has-data",n>0);if(counts[s.id]!==undefined&&(counts[s.id]+(s.id==="chat"?(counts.history??0):0))!==n){g.classList.remove("pulse");void g.getBoundingClientRect();g.classList.add("pulse");const line=document.getElementById("link-"+s.id)!;line.classList.remove("signal");void line.getBoundingClientRect();line.classList.add("signal");}}counts=u.counts;void loadClusters(u.counts);el("node-total").textContent=String(1+spheres.length+Object.values(u.counts).reduce((a,b)=>a+b,0));el("connection").textContent="● Core "+h.version;graph.classList.remove("offline");const s=spheres.find(x=>x.id===selected);if(s)el("detail-title").textContent=s.name+" · "+((counts[s.id]??0)+(s.id==="chat"?(counts.history??0):0));}catch{el("connection").textContent="● Ядро недоступно";graph.classList.add("offline");}}
 async function diagnostics(){try{const [d,events]=await Promise.all([request<Diagnostics>("/api/diagnostics"),request<{message:string;created_at:string}[]>("/api/events")]);const b=el("diagnostic-body");b.replaceChildren(item("Стабильность",d.score===null?"Проверка…":d.score+"%"),item("Запуск",String(d.startup_ms??"—")+" мс"),item("Время работы",d.uptime_seconds+" с"),item("Восстановление",d.recovered?"После аварии":"Обычный запуск"));for(const [k,v] of Object.entries(d.checks))b.append(item(k,(v===null?"Ожидание":v?"OK":"Ошибка")+" · "+(d.details[k]??"")));b.append(item("Журнал ядра"));for(const e of events)b.append(item(e.created_at,e.message));}catch(e){el("diagnostic-body").textContent=String(e);}}
 initGraph();
+el("atlas-enter").addEventListener("click",()=>enterInner(selected));el("atlas-back").addEventListener("click",closeInner);
 applyCamera();
 void loadLayout().then(()=>{relayout();});
 void pollActivity();setInterval(()=>void pollActivity(),2000);
@@ -237,6 +255,38 @@ type CloudSettings={has_key:boolean;models:Partial<Record<CloudRole,string>>;cat
 const cloudRoles:CloudRole[]=["chat","agents","skills","soul"];
 let cloudSettings:CloudSettings={has_key:false,models:{},catalog:[],max_tokens:1800,secure_storage:false};
 let cloudBusy=false;
+type StreamEvent={type:string;text?:string;stage?:string;message?:string;model?:string};
+let streaming=false;
+function paintPhase(role:string,stage:string,message:string){
+ const box=el("ai-phases");box.hidden=false;
+ const steps=["request","receiving","saving","done"],index=steps.indexOf(stage);
+ for(const step of steps){const node=el("phase-"+step);node.classList.toggle("phase-complete",index>steps.indexOf(step)||stage==="done");node.classList.toggle("phase-active",step===stage);}
+ el("ai-phase-label").textContent=role+" · "+message;box.classList.toggle("phase-error",stage==="error");
+}
+async function cloudStream(role:CloudRole,text:string,id:number|null,onText:(chunk:string)=>void){
+ if(streaming)throw Error("Другой поток уже выполняется");
+ streaming=true;let done=false;let buffer="";
+ try{
+  const res=await fetch("/api/cloud/stream",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({role,text,id,approved:true}),signal:AbortSignal.timeout(420000),cache:"no-store"});
+  if(!res.ok||!res.body)throw Error("HTTP "+res.status);
+  const reader=res.body.getReader(),decoder=new TextDecoder();
+  const consume=(line:string)=>{if(!line.trim())return;const event=JSON.parse(line) as StreamEvent;
+   if(event.type==="delta")onText(event.text??"");
+   else if(event.type==="phase")paintPhase(role,event.stage??"",event.message??"");
+   else if(event.type==="error")throw Error(event.message??"Ошибка генерации");
+   else if(event.type==="done"){done=true;paintPhase(role,"done","Результат сохранён");}
+  };
+  try{while(true){const part=await reader.read();if(part.done)break;buffer+=decoder.decode(part.value,{stream:true});let newline:number;while((newline=buffer.indexOf("\n"))>=0){consume(buffer.slice(0,newline));buffer=buffer.slice(newline+1);}}buffer+=decoder.decode();if(buffer.trim())consume(buffer);}finally{await reader.cancel().catch(()=>{});}
+  if(!done)throw Error("Поток прерван; проверь историю перед повтором.");
+ }catch(e){paintPhase(role,"error","Поток завершился ошибкой");throw e;}finally{streaming=false;}
+}
+async function streamChat(id:number,content:string){
+ const list=el("messages");list.querySelector(".empty")?.remove();
+ const user=document.createElement("article");user.className="message user";user.append(document.createElement("small"),document.createElement("p"));user.firstElementChild!.textContent="Ты";user.lastElementChild!.textContent=content;
+ const block=document.createElement("article");block.className="message assistant";const name=document.createElement("small");name.textContent="Amatsureina · поток";const text=document.createElement("p");block.append(name,text);list.append(user,block);list.scrollTop=list.scrollHeight;
+ try{await cloudStream("chat",content,id,chunk=>{text.textContent+=chunk;list.scrollTop=list.scrollHeight;});}catch(e){name.textContent="Amatsureina · незавершённый ответ";throw e;}
+}
+
 function cloudPaint(config:CloudSettings){
  cloudSettings=config;
  el("key-state").textContent=config.has_key?"Ключ сохранён (проверка доступа — кнопкой ниже)":config.secure_storage?"Ключ не сохранён":"Хранение ключа требует Windows";
@@ -249,6 +299,7 @@ function cloudPaint(config:CloudSettings){
  el("cloud-chat-status").textContent=config.has_key&&config.models.chat?"Cloud.ru · "+config.models.chat:"Локальный режим · ИИ не настроен";
 }
 async function cloudRefresh(){cloudPaint(await request<CloudSettings>("/api/cloud/settings"));}
+async function autoCatalog(){await cloudRefresh();if(cloudSettings.has_key)await cloudAction(()=>request<CloudSettings>("/api/cloud/models",{}),"Каталог моделей обновлён автоматически.");}
 async function cloudAction(fn:()=>Promise<CloudSettings>,message:string){
  if(cloudBusy)return;cloudBusy=true;const status=el("cloud-status");status.textContent="Выполняется…";
  const controls=Array.from(el("cloud-settings").querySelectorAll("button,input,select")).filter(n=>n.id!=="cloud-close") as (HTMLButtonElement|HTMLInputElement|HTMLSelectElement)[];
@@ -261,18 +312,18 @@ function moduleForm(list:HTMLElement,role:CloudRole){
  const input=document.createElement("textarea");input.placeholder=role==="agents"?"Задача для ИИ-агента":role==="skills"?"Какой навык разработать?":"Какую черту личности проработать?";input.maxLength=16000;input.required=true;input.setAttribute("aria-label","Запрос к модели");
  const send=document.createElement("button");send.type="submit";send.textContent="Создать черновик через ИИ";send.disabled=!(cloudSettings.has_key&&model);
  const status=document.createElement("p");status.setAttribute("role","status");form.append(input,send,status);list.append(form);
- form.addEventListener("submit",async e=>{e.preventDefault();if(send.disabled||!input.value.trim())return;if(!confirm("Отправить запрос в Cloud.ru ("+model+")? Возможна оплата токенов. Черновик будет сохранён в SQLite."))return;send.disabled=true;status.textContent="Модель готовит черновик…";try{const result=await request<{text:string;model:string}>("/api/cloud/module",{role,text:input.value,approved:true});status.textContent="Черновик сохранён";form.after(item("Ответ · "+result.model,result.text));await update();}catch(e){status.textContent=String(e);}finally{send.disabled=false;}});
+ form.addEventListener("submit",async e=>{e.preventDefault();if(send.disabled||!input.value.trim())return;if(!confirm("Отправить запрос в Cloud.ru ("+model+")? Возможна оплата токенов. Черновик будет сохранён в SQLite."))return;send.disabled=true;status.textContent="Модель готовит черновик…";try{const output=item("Поток · "+model,"Ожидание…");form.after(output);const out=output.querySelector("p")!;out.textContent="";await cloudStream(role,input.value,null,chunk=>{out.textContent+=chunk;});status.textContent="Черновик сохранён";await update();}catch(e){status.textContent=String(e);}finally{send.disabled=false;}});
 }
-el("settings").addEventListener("click",()=>{(el("cloud-settings") as HTMLDialogElement).showModal();void cloudRefresh().catch(e=>{el("cloud-status").textContent=String(e);});});
+el("settings").addEventListener("click",()=>{(el("cloud-settings") as HTMLDialogElement).showModal();void autoCatalog().catch(e=>{el("cloud-status").textContent=String(e);});});
 el("cloud-close").addEventListener("click",()=>{(el("cloud-settings") as HTMLDialogElement).close();});
 el("cloud-settings").addEventListener("close",()=>{(el("cloud-key") as HTMLInputElement).value="";if(["agents","skills","soul"].includes(selected))void showDetail(selected);});
-el("cloud-key-form").addEventListener("submit",e=>{e.preventDefault();const input=el("cloud-key") as HTMLInputElement;const key=input.value;input.value="";void cloudAction(()=>request<CloudSettings>("/api/cloud/key",{key}),"Ключ зашифрован и сохранён. Загрузи доступные модели.");});
+el("cloud-key-form").addEventListener("submit",e=>{e.preventDefault();const input=el("cloud-key") as HTMLInputElement;const key=input.value;input.value="";void cloudAction(async()=>{const saved=await request<CloudSettings>("/api/cloud/key",{key});cloudPaint(saved);return request<CloudSettings>("/api/cloud/models",{});},"Ключ сохранён, каталог моделей загружен.");});
 el("cloud-remove").addEventListener("click",()=>{if(confirm("Удалить сохранённый ключ и выбранные модели?"))void cloudAction(()=>request<CloudSettings>("/api/cloud/key/remove",{}),"Ключ удалён из текущих настроек.");});
 el("cloud-models").addEventListener("click",()=>void cloudAction(()=>request<CloudSettings>("/api/cloud/models",{}),"Список моделей получен от Cloud.ru."));
 el("cloud-model-form").addEventListener("submit",e=>{e.preventDefault();const models=Object.fromEntries(cloudRoles.map(role=>[role,(el("model-"+role) as HTMLSelectElement).value]));void cloudAction(()=>request<CloudSettings>("/api/cloud/settings",{models}),"Модели сохранены.");});
 el("open-diagnostics").addEventListener("click",()=>{(el("cloud-settings") as HTMLDialogElement).close();(el("diagnostic") as HTMLDialogElement).showModal();void diagnostics();});
-void cloudRefresh().catch(()=>{});
+void autoCatalog().catch(()=>{});
 el("close").addEventListener("click",()=> (el("diagnostic") as HTMLDialogElement).close());el("refresh").addEventListener("click",()=>void diagnostics());
 el("new-chat").addEventListener("click",async()=>{const b=el("new-chat") as HTMLButtonElement;if(b.disabled)return;b.disabled=true;try{const c=await request<Chat>("/api/conversations",{});await reloadChats();await openChat(c.id);await update();if(selected==="chat")await showDetail("chat");}catch(e){el("chat-status").textContent=String(e);}finally{b.disabled=false;}});
-el("composer").addEventListener("submit",async e=>{e.preventDefault();const input=el("message") as HTMLTextAreaElement,b=el("send") as HTMLButtonElement;if(b.disabled||!input.value.trim())return;b.disabled=true;const content=input.value;const model=cloudSettings.has_key?cloudSettings.models.chat:undefined;if(model&&!confirm("Отправить сообщение и до 20 предыдущих сообщений этого чата в Cloud.ru ("+model+")? Возможна оплата токенов.")){b.disabled=false;return;}try{let id=current;if(id===null){const c=await request<Chat>("/api/conversations",{});id=c.id;}if(model){el("chat-status").textContent="Cloud.ru готовит ответ…";await request("/api/cloud/chat",{id,text:content,approved:true});}else await request("/api/messages",{id,content});if(input.value===content)input.value="";await reloadChats();await openChat(id);el("chat-status").textContent=model?"Ответ Cloud.ru сохранён.":"Сообщение сохранено локально. Выбери модель в настройках.";await update();if(selected==="chat")await showDetail("chat");}catch(err){el("chat-status").textContent=String(err);}finally{b.disabled=false;}});
+el("composer").addEventListener("submit",async e=>{e.preventDefault();const input=el("message") as HTMLTextAreaElement,b=el("send") as HTMLButtonElement;if(b.disabled||!input.value.trim())return;b.disabled=true;const content=input.value;const model=cloudSettings.has_key?cloudSettings.models.chat:undefined;if(model&&!confirm("Отправить сообщение и до 20 предыдущих сообщений этого чата в Cloud.ru ("+model+")? Возможна оплата токенов.")){b.disabled=false;return;}try{let id=current;if(id===null){const c=await request<Chat>("/api/conversations",{});id=c.id;}if(model){el("chat-status").textContent="Cloud.ru готовит ответ…";await streamChat(id,content);}else await request("/api/messages",{id,content});if(input.value===content)input.value="";await reloadChats();await openChat(id);el("chat-status").textContent=model?"Ответ Cloud.ru сохранён.":"Сообщение сохранено локально. Выбери модель в настройках.";await update();if(selected==="chat")await showDetail("chat");}catch(err){el("chat-status").textContent=String(err);}finally{b.disabled=false;}});
 void(async()=>{try{await reloadChats();const saved=Number(localStorage.getItem("amatsureina-current"));const first=chats.find(c=>c.id===saved)??chats[0];if(first)await openChat(first.id);else render([]);}catch(e){el("chat-status").textContent=String(e);}await update();})();setInterval(()=>void update(),10000);

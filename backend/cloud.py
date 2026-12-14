@@ -5,6 +5,7 @@ from ctypes import wintypes
 import json
 import os
 import threading
+import time
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 from urllib.error import HTTPError, URLError
 from . import core, universe
@@ -126,14 +127,125 @@ def save_models(models, path=core.DB):
         _write(conn, "cloud_models", json.dumps(models))
     return status(path)
 
-def _generate(role, messages, path):
+def _stream_remote(key, payload, emit):
+    """Read OpenAI-compatible SSE and forward visible content only."""
+    req = Request(BASE + "/chat/completions", data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                  headers={"Authorization": "Bearer " + key, "Content-Type": "application/json",
+                           "Accept": "text/event-stream"})
+    pieces = []
+    size = 0
+    ended = False
+    started = time.monotonic()
+    try:
+        with build_opener(NoRedirect()).open(req, timeout=90) as response:
+            if "text/event-stream" not in response.headers.get("Content-Type", "").lower():
+                raise ValueError("Модель не вернула поток SSE")
+            while True:
+                if time.monotonic() - started > 300:
+                    raise ValueError("Превышено время генерации; автоповтора нет")
+                line = response.readline(262145)
+                if not line:
+                    break
+                if len(line) > 262144:
+                    raise ValueError("Слишком большой фрагмент SSE")
+                line = line.decode("utf-8").strip()
+                if not line.startswith("data:"):
+                    continue
+                raw = line[5:].strip()
+                if raw == "[DONE]":
+                    ended = True
+                    break
+                if not raw:
+                    continue
+                data = json.loads(raw)
+                if not isinstance(data, dict) or data.get("error"):
+                    raise ValueError("Cloud.ru сообщил об ошибке генерации")
+                choices = data.get("choices") or []
+                if not choices:
+                    continue
+                choice = choices[0]
+                delta = (choice.get("delta") or {}).get("content")
+                if isinstance(delta, str) and delta:
+                    size += len(delta)
+                    if size > 100000:
+                        raise ValueError("Ответ слишком большой")
+                    pieces.append(delta)
+                    emit({"type": "delta", "text": delta})
+                if choice.get("finish_reason") is not None:
+                    ended = True
+        answer = "".join(pieces)
+        if not ended or not answer.strip():
+            raise ValueError("Поток прерван или ответ пуст. Незавершённый ответ не сохранён.")
+        return answer
+    except HTTPError as exc:
+        raise ValueError(f"Cloud.ru HTTP {exc.code}. Проверь ключ, модель и баланс.") from None
+    except (BrokenPipeError, ConnectionResetError):
+        raise
+    except (URLError, TimeoutError, OSError):
+        raise ValueError("Поток Cloud.ru прерван. Автоповтора нет.") from None
+    except (json.JSONDecodeError, UnicodeError, AttributeError, TypeError):
+        raise ValueError("Некорректный поток Cloud.ru") from None
+
+def _phase(role, stage, emit, path):
+    descriptions = {"request": "Запрос отправляется в Cloud.ru", "receiving": "Получен первый фрагмент ответа",
+                    "saving": "Сохранение результата в SQLite", "done": "Результат сохранён", "error": "Запрос завершился ошибкой"}
+    with core.connect(path) as conn:
+        conn.execute("INSERT INTO atlas_events(source,target,kind,message) VALUES(?,?,?,?)",
+                     ("core" if stage=="request" else role, role if stage in ("request","receiving") else "core",
+                      "cloud_"+stage, descriptions[stage]))
+    if emit is not None:
+        emit({"type": "phase", "stage": stage, "message": descriptions[stage]})
+
+def stream(role, text, approved, emit, conversation_id=None, path=core.DB):
+    text = _validate(role, text, approved)
+    if role == "chat" and (type(conversation_id) is not int or conversation_id < 1):
+        raise ValueError("Неверный диалог")
+    if not LOCK.acquire(blocking=False):
+        raise ValueError("Другой запрос к модели уже выполняется")
+    try:
+        history = universe.messages(conversation_id, path)[-20:] if role=="chat" else []
+        context = [{"role": m["role"], "content": m["content"][:4000]} for m in history]
+        _phase(role, "request", emit, path)
+        first = True
+        def forward(event):
+            nonlocal first
+            if first:
+                first = False
+                _phase(role, "receiving", emit, path)
+            emit(event)
+        result = _generate(role, context + [{"role":"user","content":text}], path, forward)
+        _phase(role, "saving", emit, path)
+        with core.connect(path) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if role == "chat":
+                if not history:
+                    conn.execute("UPDATE conversations SET title=? WHERE id=?", (text[:64], conversation_id))
+                conn.execute("INSERT INTO messages(conversation_id,role,content) VALUES(?,'user',?)", (conversation_id,text))
+                conn.execute("INSERT INTO messages(conversation_id,role,content) VALUES(?,'assistant',?)", (conversation_id,result["text"]))
+            else:
+                conn.execute("INSERT INTO universe_entries(category,title,content) VALUES(?,?,?)",
+                             (role,"Черновик ИИ: "+text[:80],result["text"]))
+        _phase(role, "done", None, path)
+        emit({"type":"done","model":result["model"]})
+    except (BrokenPipeError, ConnectionResetError):
+        raise
+    except Exception:
+        _phase(role, "error", None, path)
+        raise
+    finally:
+        LOCK.release()
+
+def _generate(role, messages, path, emit=None):
     config = status(path)
     model = config["models"].get(role)
     if not model or model not in config["catalog"]:
         raise ValueError("Выбери доступную модель для этого модуля в настройках")
-    response = _remote("/chat/completions", _key(path), {
+    payload = {
         "model": model, "messages": [{"role": "system", "content": PROMPTS[role]}] + messages,
-        "max_tokens": MAX_TOKENS, "stream": False})
+        "max_tokens": MAX_TOKENS, "stream": emit is not None}
+    if emit is not None:
+        return {"text": _stream_remote(_key(path), payload, emit), "model": model}
+    response = _remote("/chat/completions", _key(path), payload)
     try:
         answer = response["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError):

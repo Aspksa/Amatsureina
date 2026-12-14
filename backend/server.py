@@ -79,6 +79,34 @@ class Handler(BaseHTTPRequestHandler):
             logging.exception("Request failed")
             self.json(500, {"error": "Internal error"})
 
+    def stream_cloud(self, body):
+        # NDJSON framing over HTTP/1.0, flushed immediately for the local browser.
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        def emit(event):
+            self.wfile.write((json.dumps(event, ensure_ascii=False) + "\n").encode("utf-8"))
+            self.wfile.flush()
+        try:
+            cloud.stream(body.get("role"), body.get("text"), body.get("approved"), emit, body.get("id"))
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except ValueError as exc:
+            try:
+                emit({"type":"error","message":str(exc)})
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+        except Exception:
+            logging.exception("Streaming generation failed")
+            try:
+                emit({"type":"error","message":"Ошибка генерации"})
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
     def do_POST(self):
         host = f"127.0.0.1:{self.server.server_port}"
         if self.headers.get("Host") != host or self.headers.get("Origin") != "http://" + host:
@@ -95,7 +123,9 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(length))
             if not isinstance(body, dict):
                 raise ValueError("Object required")
-            if self.path == "/api/cloud/key":
+            if self.path == "/api/cloud/stream":
+                self.stream_cloud(body)
+            elif self.path == "/api/cloud/key":
                 self.json(200, cloud.save_key(body["key"]))
             elif self.path == "/api/cloud/key/remove":
                 self.json(200, cloud.delete_key())
