@@ -5,7 +5,7 @@ import sqlite3
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
 DB = DATA / "amatsureina.sqlite3"
-VERSION = "0.9.0"
+VERSION = "1.0.0"
 SCHEMA_VERSION = 4
 
 @contextmanager
