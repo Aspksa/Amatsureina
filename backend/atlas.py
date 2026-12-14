@@ -3,18 +3,19 @@ import json
 import math
 from . import core
 
-MODULES = frozenset(("soul", "agents", "skills", "memory", "history", "chat", "vk"))
+MODULES = frozenset(("soul", "agents", "skills", "memory", "chat", "vk"))
 KINDS = frozenset(("task_started", "task_completed", "skill_learned", "memory_created",
                    "personality_changed", "module_exchange", "error", "recovered"))
 
 def get_layout(path=core.DB):
     with core.connect(path) as conn:
         row = conn.execute("SELECT value FROM settings WHERE key='atlas_layout_v1'").fetchone()
-        return json.loads(row[0]) if row else {}
+        positions = json.loads(row[0]) if row else {}
+        return {key: pair for key, pair in positions.items() if key in MODULES}
 
 def save_layout(positions, path=core.DB):
     if not isinstance(positions, dict) or set(positions) != MODULES:
-        raise ValueError("Seven module positions required")
+        raise ValueError("Six module positions required")
     clean = {}
     for key, pair in positions.items():
         if not isinstance(pair, list) or len(pair) != 2 or any(
@@ -29,6 +30,8 @@ def save_layout(positions, path=core.DB):
 
 def publish(source, target, kind, message, path=core.DB):
     """Call from trusted local modules after a real operation, not from demo animation."""
+    source = "chat" if source == "history" else source
+    target = "chat" if target == "history" else target
     if source not in MODULES | {"core"} or target not in MODULES | {"core"} or kind not in KINDS:
         raise ValueError("Invalid activity")
     if not isinstance(message, str) or not message.strip() or len(message) > 500:

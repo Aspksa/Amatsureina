@@ -20,16 +20,15 @@ const spheres=[
 {id:"agents",name:"Агенты",color:"#efa66d",desc:"Реестр агентов. ИИ-помощник анализирует задачи и составляет планы."},
 {id:"skills",name:"Скилы",color:"#ef678b",desc:"Реестр навыков. ИИ-помощник формирует черновики навыков."},
 {id:"memory",name:"Память",color:"#78c9b0",desc:"Долговременное хранилище. Автоматический поиск пока не подключён."},
-{id:"history",name:"История чата",color:"#b79aef",desc:"Сохранённые диалоги. Выбери разговор для открытия слева."},
-{id:"chat",name:"Чат",color:"#92c4f7",desc:"Локальные сообщения. Ответы через выбранную модель Cloud.ru."},
+{id:"chat",name:"Чат",color:"#92c4f7",desc:"Текущий диалог и вся сохранённая история. Ответы через Cloud.ru."},
 {id:"vk",name:"Группы ВК",color:"#468cfe",desc:"Локальный реестр сообществ. VK API пока не подключён."}];
 let current:number|null=null, chats:Chat[]=[], counts:Record<string,number>={}, selected="core", zoom=1,cx=320,cy=320,detailEpoch=0,chatEpoch=0;
 const nodes=new Map<string,SVGElement>(),numbers=new Map<string,SVGElement>();
-const positions:Record<string,[number,number]>={soul:[180,125],agents:[460,155],skills:[128,353],memory:[500,365],history:[216,515],chat:[430,518],vk:[320,75]};
+const positions:Record<string,[number,number]>={soul:[180,125],agents:[460,155],skills:[128,353],memory:[500,365],chat:[320,520],vk:[320,75]};
 const origin:[number,number]=[320,290];
 const anchors=JSON.parse(JSON.stringify(positions)) as Record<string,[number,number]>;
 const clusterSize=new Map<string,number>(), previousIds=new Map<string,Set<number>>();
-const crossPairs=[["soul","agents"],["skills","agents"],["chat","history"],["chat","memory"],["soul","memory"],["vk","agents"],["vk","skills"],["vk","memory"]];
+const crossPairs=[["soul","agents"],["skills","agents"],["chat","memory"],["soul","memory"],["vk","agents"],["vk","skills"],["vk","memory"]];
 const layers=new Map<string,SVGElement>(),clusterLinks=new Map<string,SVGElement>();
 const rendered=new Map<string,string>();
 let graphRevision=0;
@@ -77,7 +76,7 @@ function initGraph(){
  core.append(svg("circle",{r:75,fill:"url(#glow-core)",class:"halo"}),svg("circle",{r:20,class:"core-ring"}),svg("circle",{r:10,class:"core-ring inner"}),svg("path",{d:"M-30 0H30 M0 -30V30 M-12 -12L12 12 M12 -12L-12 12 M-22 -8L22 8 M8 -22L-8 22",stroke:"#fff9ed","stroke-width":.6,opacity:.8}),svg("circle",{r:4,fill:"#fff9ed",class:"core-seed"}),label(0,35,"AMATSUREINA",{fill:"#efeadb","font-size":10,"letter-spacing":1.1}),label(0,48,"CORE",{fill:"#b4ada0","font-size":8}));
  core.addEventListener("click",()=>void showDetail("core"));core.addEventListener("keydown",e=>{const k=(e as KeyboardEvent).key;if(k==="Enter"||k===" "){e.preventDefault();void showDetail("core");}});graph.append(core);
 }
-type GraphRecord={id:number;title:string};
+type GraphRecord={id:number;title:string;kind?:"conversation"|"message"};
 function renderCluster(id:string,items:GraphRecord[]){
  const signature=JSON.stringify(items);if(rendered.get(id)===signature)return;rendered.set(id,signature);
  const color=spheres.find(s=>s.id===id)!.color,layer=layers.get(id)!,lines=clusterLinks.get(id)!;
@@ -103,7 +102,7 @@ function renderCluster(id:string,items:GraphRecord[]){
   if(born){const ring=svg("circle",{r:5,stroke:color,fill:"none",class:"birth-ring"});node.append(ring);ring.addEventListener("animationend",()=>ring.remove(),{once:true});}
   const title=svg("title");title.textContent=record.title;node.append(title);
   node.append(label(7,-7,record.title.replace(/\s+/g," ").slice(0,32),{"text-anchor":"start",fill:color,class:"record-label"+(i<3?" primary-label":"")}));
-  const inspect=(e:Event)=>{e.stopPropagation();selected=id;el("detail-title").textContent=record.title;el("detail-description").textContent=spheres.find(s=>s.id===id)!.name+" · запись #"+record.id;el("detail-items").replaceChildren(item("Запись",record.title));if(id==="history")void openChat(record.id);if(id==="vk")void showDetail("vk");};
+  const inspect=(e:Event)=>{e.stopPropagation();selected=id;el("detail-title").textContent=record.title;el("detail-description").textContent=spheres.find(s=>s.id===id)!.name+" · "+(record.kind==="message"?"сообщение":record.kind==="conversation"?"диалог":"запись")+" #"+Math.abs(record.id);el("detail-items").replaceChildren(item("Запись",record.title));if(id==="chat"&&record.kind==="conversation"){void openChat(record.id);void showDetail("chat");}if(id==="vk")void showDetail("vk");};
   node.addEventListener("click",inspect);node.addEventListener("keydown",e=>{if((e as KeyboardEvent).key==="Enter")inspect(e);});
   layer.append(node);
  }
@@ -114,12 +113,18 @@ async function loadClusters(next:Record<string,number>){
  const epoch=++graphRevision;
  await Promise.all(spheres.map(async s=>{
   const id=s.id;
-  const key=id==="chat"?id+":"+current+":"+(next[id]??0):id+":"+(next[id]??0);
+  const key=id==="chat"?id+":"+current+":"+(next[id]??0)+":"+(next.history??0):id+":"+(next[id]??0);
   if(clusterKeys.get(id)===key)return;
   try{
    let data:GraphRecord[]=[];
-   if(id==="history")data=(await request<Chat[]>("/api/conversations")).map(c=>({id:c.id,title:c.title}));
-   else if(id==="chat"){if(current!==null)data=(await request<Message[]>("/api/messages?id="+current)).slice(-48).map(m=>({id:m.id,title:m.content}));}
+   if(id==="chat"){
+    const history=await request<Chat[]>("/api/conversations");
+    const messages=current===null?[]:await request<Message[]>("/api/messages?id="+current);
+    const recent=history.slice(0,24);
+    const active=history.find(c=>c.id===current);
+    if(active&&!recent.some(c=>c.id===active.id))recent[recent.length-1]=active;
+    data=[...recent.map(c=>({id:c.id,title:c.title,kind:"conversation" as const})),...messages.slice(-24).map(m=>({id:-m.id,title:m.content,kind:"message" as const}))];
+   }
    else if(id==="vk")data=(await request<VkGroup[]>("/api/vk/groups")).map(g=>({id:g.id,title:g.title}));
    else data=(await request<Entry[]>("/api/entries?category="+id)).map(e=>({id:e.id,title:e.title}));
    if(epoch!==graphRevision)return;renderCluster(id,data.slice(0,id==="vk"?50:48));clusterKeys.set(id,key);
@@ -155,8 +160,8 @@ function relayout(){
 function updateStats(){
  const recordCount=graph.querySelectorAll(".record-node").length,linkCount=graph.querySelectorAll(".link,.cross-link,.record-link").length;
  el("visible-nodes").textContent=String(1+spheres.length+recordCount);el("link-total").textContent=String(linkCount);
- const bars=el("segments");bars.replaceChildren();const max=Math.max(1,...Object.values(counts));
- for(const s of spheres){const row=document.createElement("div");row.className="segment-row";row.title=s.name+": "+(counts[s.id]??0)+" записей";const name=document.createElement("span");name.textContent=s.name;row.append(name);const meter=document.createElement("span");meter.className="segment-meter";for(let i=0;i<12;i++){const cell=document.createElement("i");if(i<Math.ceil((counts[s.id]??0)/max*12))cell.classList.add("filled","meter-"+s.id);meter.append(cell);}row.append(meter);bars.append(row);}
+ const bars=el("segments");bars.replaceChildren();const max=Math.max(1,...spheres.map(s=>(counts[s.id]??0)+(s.id==="chat"?(counts.history??0):0)));
+ for(const s of spheres){const row=document.createElement("div");row.className="segment-row";row.title=s.name+": "+((counts[s.id]??0)+(s.id==="chat"?(counts.history??0):0))+" записей";const name=document.createElement("span");name.textContent=s.name;row.append(name);const meter=document.createElement("span");meter.className="segment-meter";for(let i=0;i<12;i++){const cell=document.createElement("i");if(i<Math.ceil(((counts[s.id]??0)+(s.id==="chat"?(counts.history??0):0))/max*12))cell.classList.add("filled","meter-"+s.id);meter.append(cell);}row.append(meter);bars.append(row);}
 }
 function applyCamera(){const size=640/camera.z;graph.setAttribute("viewBox",[camera.x-size/2,camera.y-size/2,size,size].join(" "));graph.classList.toggle("zoom-detail",camera.z>=2);graph.classList.toggle("zoom-far",camera.z<1.15);el("zoom-value").textContent=camera.z.toFixed(1)+"×";}
 function setZoom(next:number,instant=false){zoom=clamp(next,.65,20);if(zoom<=1){cx=320;cy=320;}const size=640/zoom;cx=size>=640?320:clamp(cx,size/2,640-size/2);cy=size>=640?320:clamp(cy,size/2,640-size/2);cancelAnimationFrame(cameraFrame);const from={...camera},to={x:cx,y:cy,z:zoom},start=performance.now();
@@ -171,8 +176,9 @@ graph.addEventListener("pointerup",endDrag);graph.addEventListener("pointercance
 type Activity={id:number;source:string;target:string;kind:string;message:string};
 let cursor:number|null=null,activityBusy=false;
 function flashActivity(e:Activity){
+ e={...e,source:e.source==="history"?"chat":e.source,target:e.target==="history"?"chat":e.target};
  el("process").textContent=e.message;for(const id of [e.source,e.target]){const n=nodes.get(id);if(n){n.classList.toggle("module-error",e.kind==="error"&&id===e.target);if(e.kind==="recovered")n.classList.remove("module-error");n.classList.remove("pulse");void n.getBoundingClientRect();n.classList.add("pulse");}}
- const a=e.source==="core"?origin:positions[e.source],b=e.target==="core"?origin:positions[e.target];if(!a||!b)return;
+ const a=e.source==="core"?origin:positions[e.source],b=e.target==="core"?origin:positions[e.target];if(!a||!b||e.source===e.target)return;
  const trace=svg("path",{d:"M"+a.join(" ")+" L"+b.join(" "),stroke:spheres.find(s=>s.id===e.target)?.color??"#fff",class:"activity-trace",pathLength:1});graph.append(trace);trace.addEventListener("animationend",()=>trace.remove(),{once:true});setTimeout(()=>trace.remove(),1800);
 }
 async function pollActivity(){if(activityBusy)return;activityBusy=true;try{const data=await request<{cursor:number;events:Activity[]}>("/api/atlas/activity"+(cursor===null?"":"?after="+cursor));cursor=data.cursor;for(const e of data.events.slice(-20))flashActivity(e);if(data.events.length)void update();}catch{}finally{activityBusy=false;}}
@@ -200,17 +206,23 @@ function renderVk(list:HTMLElement,data:VkGroup[]){
  }
  search.addEventListener("input",draw);draw();
 }
-async function showDetail(id:string){selected=id;const epoch=++detailEpoch;for(const [k,g] of nodes)g.classList.toggle("selected",k===id);graph.classList.toggle("has-selection",id!=="core");for(const s of spheres)document.getElementById("link-"+s.id)?.classList.toggle("selected-link",s.id===id);const s=spheres.find(x=>x.id===id);el("detail-title").textContent=s?s.name+" · "+(counts[id]??0):"Ядро Amatsureina";el("detail-description").textContent=s?.desc??"Единая SQLite · семь связанных сфер";const list=el("detail-items");list.replaceChildren();try{
- if(id==="history"){const data=await request<Chat[]>("/api/conversations");if(epoch!==detailEpoch)return;for(const c of data){const b=document.createElement("button");b.className="history-item";b.textContent=c.title;b.addEventListener("click",()=>void openChat(c.id));list.append(b);}if(!data.length)list.append(item("История пока пуста"));}
+async function showDetail(id:string){selected=id;const epoch=++detailEpoch;for(const [k,g] of nodes)g.classList.toggle("selected",k===id);graph.classList.toggle("has-selection",id!=="core");for(const s of spheres)document.getElementById("link-"+s.id)?.classList.toggle("selected-link",s.id===id);const s=spheres.find(x=>x.id===id);el("detail-title").textContent=s?s.name+" · "+((counts[id]??0)+(id==="chat"?(counts.history??0):0)):"Ядро Amatsureina";el("detail-description").textContent=s?.desc??"Единая SQLite · шесть связанных сфер";const list=el("detail-items");list.replaceChildren();try{
+ if(id==="chat"){
+ const data=await request<Chat[]>("/api/conversations");if(epoch!==detailEpoch)return;
+ list.append(item("Текущий диалог",el("chat-title").textContent??""),item("История", (counts.history??data.length)+" диалогов · "+(counts.chat??0)+" сообщений"));
+ const search=document.createElement("input");search.className="chat-search";search.placeholder="Поиск по названию диалога";search.setAttribute("aria-label","Поиск диалогов");list.append(search);
+ const rows=document.createElement("div");list.append(rows);
+ function draw(){rows.replaceChildren();const q=search.value.toLowerCase();for(const c of data.filter(c=>c.title.toLowerCase().includes(q))){const b=document.createElement("button");b.className="history-item"+(c.id===current?" current-chat":"");b.textContent=c.title;b.addEventListener("click",async()=>{await openChat(c.id);if(selected==="chat"&&epoch===detailEpoch){const head=list.firstElementChild; if(head)head.replaceWith(item("Текущий диалог",el("chat-title").textContent??""));draw();}});rows.append(b);}if(!rows.childElementCount)rows.append(item("Диалоги не найдены"));}
+ search.addEventListener("input",draw);draw();
+ }
  else if(id==="vk"){const data=await request<VkGroup[]>("/api/vk/groups");if(epoch!==detailEpoch)return;renderVk(list,data);}
- else if(id==="chat")list.append(item("Текущий диалог",el("chat-title").textContent??""));
  else if(id==="core"){const h=await request<Health>("/api/health");if(epoch===detailEpoch)list.append(item("Core "+h.version,"SQLite · схема "+h.schema));}
  else{const data=await request<Entry[]>("/api/entries?category="+id);if(epoch!==detailEpoch)return;if(id==="agents"||id==="skills"||id==="soul")moduleForm(list,id);for(const e of data)list.append(item(e.title,e.content));if(!data.length)list.append(item("Записей пока нет"));}
  }catch(e){if(epoch===detailEpoch)list.append(item("Ошибка загрузки",String(e)));}}
 function render(data:Message[]){const list=el("messages");list.replaceChildren();if(!data.length){const p=document.createElement("p");p.className="empty";p.textContent="Начни разговор. Сообщения сохраняются локально.";list.append(p);}for(const m of data){const block=document.createElement("article");block.className="message "+m.role;const a=document.createElement("small");a.textContent=m.role==="user"?"Ты":"Amatsureina";const p=document.createElement("p");p.textContent=m.content;block.append(a,p);list.append(block);}list.scrollTop=list.scrollHeight;}
 async function reloadChats(){chats=await request<Chat[]>("/api/conversations");}
 async function openChat(id:number){const epoch=++chatEpoch;try{const data=await request<Message[]>("/api/messages?id="+id);if(epoch!==chatEpoch)return;current=id;localStorage.setItem("amatsureina-current",String(id));el("chat-title").textContent=chats.find(c=>c.id===id)?.title??"Чат";render(data);void loadClusters(counts);el("chat-status").textContent="";}catch(e){el("chat-status").textContent=String(e);}}
-async function update(){try{const [h,u]=await Promise.all([request<Health>("/api/health"),request<Overview>("/api/universe")]);for(const s of spheres){const n=u.counts[s.id]??0;const g=nodes.get(s.id)!;numbers.get(s.id)!.textContent=String(n);g.classList.toggle("has-data",n>0);if(counts[s.id]!==undefined&&counts[s.id]!==n){g.classList.remove("pulse");void g.getBoundingClientRect();g.classList.add("pulse");const line=document.getElementById("link-"+s.id)!;line.classList.remove("signal");void line.getBoundingClientRect();line.classList.add("signal");}}counts=u.counts;void loadClusters(u.counts);el("node-total").textContent=String(1+spheres.length+Object.values(u.counts).reduce((a,b)=>a+b,0));el("connection").textContent="● Core "+h.version;graph.classList.remove("offline");const s=spheres.find(x=>x.id===selected);if(s)el("detail-title").textContent=s.name+" · "+(counts[s.id]??0);}catch{el("connection").textContent="● Ядро недоступно";graph.classList.add("offline");}}
+async function update(){try{const [h,u]=await Promise.all([request<Health>("/api/health"),request<Overview>("/api/universe")]);for(const s of spheres){const n=(u.counts[s.id]??0)+(s.id==="chat"?(u.counts.history??0):0);const g=nodes.get(s.id)!;numbers.get(s.id)!.textContent=String(n);g.classList.toggle("has-data",n>0);if(counts[s.id]!==undefined&&(counts[s.id]+(s.id==="chat"?(counts.history??0):0))!==n){g.classList.remove("pulse");void g.getBoundingClientRect();g.classList.add("pulse");const line=document.getElementById("link-"+s.id)!;line.classList.remove("signal");void line.getBoundingClientRect();line.classList.add("signal");}}counts=u.counts;void loadClusters(u.counts);el("node-total").textContent=String(1+spheres.length+Object.values(u.counts).reduce((a,b)=>a+b,0));el("connection").textContent="● Core "+h.version;graph.classList.remove("offline");const s=spheres.find(x=>x.id===selected);if(s)el("detail-title").textContent=s.name+" · "+((counts[s.id]??0)+(s.id==="chat"?(counts.history??0):0));}catch{el("connection").textContent="● Ядро недоступно";graph.classList.add("offline");}}
 async function diagnostics(){try{const [d,events]=await Promise.all([request<Diagnostics>("/api/diagnostics"),request<{message:string;created_at:string}[]>("/api/events")]);const b=el("diagnostic-body");b.replaceChildren(item("Стабильность",d.score===null?"Проверка…":d.score+"%"),item("Запуск",String(d.startup_ms??"—")+" мс"),item("Время работы",d.uptime_seconds+" с"),item("Восстановление",d.recovered?"После аварии":"Обычный запуск"));for(const [k,v] of Object.entries(d.checks))b.append(item(k,(v===null?"Ожидание":v?"OK":"Ошибка")+" · "+(d.details[k]??"")));b.append(item("Журнал ядра"));for(const e of events)b.append(item(e.created_at,e.message));}catch(e){el("diagnostic-body").textContent=String(e);}}
 initGraph();
 applyCamera();
@@ -261,6 +273,6 @@ el("cloud-model-form").addEventListener("submit",e=>{e.preventDefault();const mo
 el("open-diagnostics").addEventListener("click",()=>{(el("cloud-settings") as HTMLDialogElement).close();(el("diagnostic") as HTMLDialogElement).showModal();void diagnostics();});
 void cloudRefresh().catch(()=>{});
 el("close").addEventListener("click",()=> (el("diagnostic") as HTMLDialogElement).close());el("refresh").addEventListener("click",()=>void diagnostics());
-el("new-chat").addEventListener("click",async()=>{const b=el("new-chat") as HTMLButtonElement;if(b.disabled)return;b.disabled=true;try{const c=await request<Chat>("/api/conversations",{});await reloadChats();await openChat(c.id);await update();if(selected==="history")await showDetail("history");}catch(e){el("chat-status").textContent=String(e);}finally{b.disabled=false;}});
-el("composer").addEventListener("submit",async e=>{e.preventDefault();const input=el("message") as HTMLTextAreaElement,b=el("send") as HTMLButtonElement;if(b.disabled||!input.value.trim())return;b.disabled=true;const content=input.value;const model=cloudSettings.has_key?cloudSettings.models.chat:undefined;if(model&&!confirm("Отправить сообщение и до 20 предыдущих сообщений этого чата в Cloud.ru ("+model+")? Возможна оплата токенов.")){b.disabled=false;return;}try{let id=current;if(id===null){const c=await request<Chat>("/api/conversations",{});id=c.id;}if(model){el("chat-status").textContent="Cloud.ru готовит ответ…";await request("/api/cloud/chat",{id,text:content,approved:true});}else await request("/api/messages",{id,content});if(input.value===content)input.value="";await reloadChats();await openChat(id);el("chat-status").textContent=model?"Ответ Cloud.ru сохранён.":"Сообщение сохранено локально. Выбери модель в настройках.";await update();if(selected==="history")await showDetail("history");}catch(err){el("chat-status").textContent=String(err);}finally{b.disabled=false;}});
+el("new-chat").addEventListener("click",async()=>{const b=el("new-chat") as HTMLButtonElement;if(b.disabled)return;b.disabled=true;try{const c=await request<Chat>("/api/conversations",{});await reloadChats();await openChat(c.id);await update();if(selected==="chat")await showDetail("chat");}catch(e){el("chat-status").textContent=String(e);}finally{b.disabled=false;}});
+el("composer").addEventListener("submit",async e=>{e.preventDefault();const input=el("message") as HTMLTextAreaElement,b=el("send") as HTMLButtonElement;if(b.disabled||!input.value.trim())return;b.disabled=true;const content=input.value;const model=cloudSettings.has_key?cloudSettings.models.chat:undefined;if(model&&!confirm("Отправить сообщение и до 20 предыдущих сообщений этого чата в Cloud.ru ("+model+")? Возможна оплата токенов.")){b.disabled=false;return;}try{let id=current;if(id===null){const c=await request<Chat>("/api/conversations",{});id=c.id;}if(model){el("chat-status").textContent="Cloud.ru готовит ответ…";await request("/api/cloud/chat",{id,text:content,approved:true});}else await request("/api/messages",{id,content});if(input.value===content)input.value="";await reloadChats();await openChat(id);el("chat-status").textContent=model?"Ответ Cloud.ru сохранён.":"Сообщение сохранено локально. Выбери модель в настройках.";await update();if(selected==="chat")await showDetail("chat");}catch(err){el("chat-status").textContent=String(err);}finally{b.disabled=false;}});
 void(async()=>{try{await reloadChats();const saved=Number(localStorage.getItem("amatsureina-current"));const first=chats.find(c=>c.id===saved)??chats[0];if(first)await openChat(first.id);else render([]);}catch(e){el("chat-status").textContent=String(e);}await update();})();setInterval(()=>void update(),10000);
