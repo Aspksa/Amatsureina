@@ -12,7 +12,7 @@ SOURCE_FILES = (
     "Amatsureina.bat", "scripts/launch.ps1", "scripts/build.mjs",
     "scripts/update_manifest.py", "backend/__init__.py", "backend/bootstrap.py",
     "backend/core.py", "backend/server.py", "backend/backups.py",
-    "backend/diagnostics.py", "backend/supervisor.py", "frontend/app.ts",
+    "backend/diagnostics.py", "backend/universe.py", "backend/supervisor.py", "frontend/app.ts",
     "frontend/index.html", "frontend/style.css",
 )
 BUILD_INPUTS = ("frontend/app.ts", "frontend/index.html", "frontend/style.css", "scripts/build.mjs")

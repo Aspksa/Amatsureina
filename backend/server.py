@@ -10,7 +10,8 @@ import secrets
 import threading
 import time
 from urllib.request import build_opener, ProxyHandler
-from . import core, bootstrap, backups, diagnostics
+from . import core, bootstrap, backups, diagnostics, universe
+from urllib.parse import urlsplit, parse_qs
 
 DIST = core.ROOT / "dist"
 
@@ -40,6 +41,16 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(200, core.health())
             elif self.path == "/api/diagnostics":
                 self.json(200, self.server.diagnostics.snapshot())
+            elif self.path == "/api/universe":
+                self.json(200, universe.overview())
+            elif self.path == "/api/conversations":
+                self.json(200, universe.conversations())
+            elif self.path.startswith("/api/messages?"):
+                params = parse_qs(urlsplit(self.path).query)
+                self.json(200, universe.messages(int(params.get("id", ["0"])[0])))
+            elif self.path.startswith("/api/entries?"):
+                params = parse_qs(urlsplit(self.path).query)
+                self.json(200, universe.entries(params.get("category", [""])[0]))
             elif self.path == "/api/events":
                 self.json(200, core.events())
             else:
@@ -50,10 +61,42 @@ class Handler(BaseHTTPRequestHandler):
                     self.json(404, {"error": "Not found"})
                     return
                 self.send_data(200, entry[1] + "; charset=utf-8", (DIST / entry[0]).read_bytes())
+        except ValueError as exc:
+            self.json(400, {"error": str(exc)})
         except (BrokenPipeError, ConnectionResetError):
             return
         except Exception:
             logging.exception("Request failed")
+            self.json(500, {"error": "Internal error"})
+
+    def do_POST(self):
+        host = f"127.0.0.1:{self.server.server_port}"
+        if self.headers.get("Host") != host or self.headers.get("Origin") != "http://" + host:
+            self.json(403, {"error": "Invalid origin"})
+            return
+        if self.headers.get_content_type() != "application/json":
+            self.json(415, {"error": "JSON required"})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 100000:
+                self.json(413, {"error": "Invalid body size"})
+                return
+            body = json.loads(self.rfile.read(length))
+            if not isinstance(body, dict):
+                raise ValueError("Object required")
+            if self.path == "/api/conversations":
+                self.json(201, universe.new_conversation())
+            elif self.path == "/api/messages":
+                self.json(201, universe.save_message(int(body["id"]), body["content"]))
+            else:
+                self.json(404, {"error": "Not found"})
+        except (ValueError, KeyError, TypeError) as exc:
+            self.json(400, {"error": str(exc)})
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except Exception:
+            logging.exception("Write request failed")
             self.json(500, {"error": "Internal error"})
 
     def log_message(self, fmt, *args):

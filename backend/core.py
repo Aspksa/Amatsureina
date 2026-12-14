@@ -5,8 +5,8 @@ import sqlite3
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
 DB = DATA / "amatsureina.sqlite3"
-VERSION = "0.3.0"
-SCHEMA_VERSION = 1
+VERSION = "0.4.0"
+SCHEMA_VERSION = 2
 
 @contextmanager
 def connect(path=DB):
@@ -37,6 +37,12 @@ def initialize(path=DB):
                 created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
             )""")
             conn.execute("PRAGMA user_version=1")
+        if version < 2:
+            conn.execute("CREATE TABLE IF NOT EXISTS conversations (id INTEGER PRIMARY KEY, title TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+            conn.execute("CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, role TEXT NOT NULL CHECK(role IN ('user','assistant')), content TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id,id)")
+            conn.execute("CREATE TABLE IF NOT EXISTS universe_entries (id INTEGER PRIMARY KEY, category TEXT NOT NULL CHECK(category IN ('agents','skills','soul','memory')), title TEXT NOT NULL, content TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+            conn.execute("PRAGMA user_version=2")
 
 def record_event(kind, message, path=DB):
     with connect(path) as conn:
