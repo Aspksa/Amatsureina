@@ -5,8 +5,8 @@ import sqlite3
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
 DB = DATA / "amatsureina.sqlite3"
-VERSION = "0.6.0"
-SCHEMA_VERSION = 3
+VERSION = "0.7.0"
+SCHEMA_VERSION = 4
 
 @contextmanager
 def connect(path=DB):
@@ -59,6 +59,19 @@ def initialize(path=DB):
                 BEGIN INSERT INTO atlas_events(source,target,kind,message)
                 VALUES('chat','history','message_saved','Сообщение сохранено'); END""")
             conn.execute("PRAGMA user_version=3")
+        if version < 4:
+            conn.execute("""CREATE TABLE IF NOT EXISTS vk_groups (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,
+                slug TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""")
+            conn.execute("""CREATE TRIGGER IF NOT EXISTS atlas_new_vk_group AFTER INSERT ON vk_groups
+                BEGIN INSERT INTO atlas_events(source,target,kind,message)
+                VALUES('core','vk','record_created','Добавлена группа ВК: ' || NEW.title); END""")
+            conn.execute("""CREATE TRIGGER IF NOT EXISTS atlas_delete_vk_group AFTER DELETE ON vk_groups
+                BEGIN INSERT INTO atlas_events(source,target,kind,message)
+                VALUES('core','vk','record_deleted','Удалена группа из локального списка: ' || OLD.title); END""")
+            conn.execute("PRAGMA user_version=4")
 
 def record_event(kind, message, path=DB):
     with connect(path) as conn:

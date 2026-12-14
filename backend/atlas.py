@@ -3,7 +3,7 @@ import json
 import math
 from . import core
 
-MODULES = frozenset(("soul", "agents", "skills", "memory", "history", "chat"))
+MODULES = frozenset(("soul", "agents", "skills", "memory", "history", "chat", "vk"))
 KINDS = frozenset(("task_started", "task_completed", "skill_learned", "memory_created",
                    "personality_changed", "module_exchange", "error", "recovered"))
 
@@ -14,7 +14,7 @@ def get_layout(path=core.DB):
 
 def save_layout(positions, path=core.DB):
     if not isinstance(positions, dict) or set(positions) != MODULES:
-        raise ValueError("Six module positions required")
+        raise ValueError("Seven module positions required")
     clean = {}
     for key, pair in positions.items():
         if not isinstance(pair, list) or len(pair) != 2 or any(

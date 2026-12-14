@@ -36,6 +36,7 @@ def overview(path=core.DB):
             counts[row["category"]] = row["n"]
         counts["history"] = conn.execute("SELECT COUNT(*) FROM conversations").fetchone()[0]
         counts["chat"] = conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
+        counts["vk"] = conn.execute("SELECT COUNT(*) FROM vk_groups").fetchone()[0]
         return {"counts": counts, "model_connected": False}
 
 def entries(category, path=core.DB):

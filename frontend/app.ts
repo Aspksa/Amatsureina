@@ -13,7 +13,7 @@ function label(x:number,y:number,text:string,attrs:Record<string,string|number>=
  const n=svg("text",{x,y,"text-anchor":"middle",...attrs});n.textContent=text;return n;
 }
 async function request<T>(path:string,body?:object):Promise<T>{
- const res=await fetch(path,{cache:"no-store",signal:AbortSignal.timeout(10000),...(body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})});if(!res.ok)throw Error("HTTP "+res.status);return await res.json() as T;
+ const res=await fetch(path,{cache:"no-store",signal:AbortSignal.timeout(10000),...(body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})});if(!res.ok){const detail=await res.json().catch(()=>({}));throw Error(detail.error??("HTTP "+res.status));}return await res.json() as T;
 }
 const spheres=[
 {id:"soul",name:"Душа",color:"#f6d575",desc:"Личность и ценности. Модель личности пока не подключена."},
@@ -21,14 +21,15 @@ const spheres=[
 {id:"skills",name:"Скилы",color:"#ef678b",desc:"Реестр навыков. Выполнение и обучение пока не подключены."},
 {id:"memory",name:"Память",color:"#78c9b0",desc:"Долговременное хранилище. Автоматический поиск пока не подключён."},
 {id:"history",name:"История чата",color:"#b79aef",desc:"Сохранённые диалоги. Выбери разговор для открытия слева."},
-{id:"chat",name:"Чат",color:"#92c4f7",desc:"Локальные сообщения. Генерация ответов пока не подключена."}];
+{id:"chat",name:"Чат",color:"#92c4f7",desc:"Локальные сообщения. Генерация ответов пока не подключена."},
+{id:"vk",name:"Группы ВК",color:"#468cfe",desc:"Локальный реестр сообществ. VK API пока не подключён."}];
 let current:number|null=null, chats:Chat[]=[], counts:Record<string,number>={}, selected="core", zoom=1,cx=320,cy=320,detailEpoch=0,chatEpoch=0;
 const nodes=new Map<string,SVGElement>(),numbers=new Map<string,SVGElement>();
-const positions:Record<string,[number,number]>={soul:[180,125],agents:[460,155],skills:[128,353],memory:[500,365],history:[216,515],chat:[430,518]};
+const positions:Record<string,[number,number]>={soul:[180,125],agents:[460,155],skills:[128,353],memory:[500,365],history:[216,515],chat:[430,518],vk:[320,75]};
 const origin:[number,number]=[320,290];
 const anchors=JSON.parse(JSON.stringify(positions)) as Record<string,[number,number]>;
 const clusterSize=new Map<string,number>(), previousIds=new Map<string,Set<number>>();
-const crossPairs=[["soul","agents"],["skills","agents"],["chat","history"],["chat","memory"],["soul","memory"]];
+const crossPairs=[["soul","agents"],["skills","agents"],["chat","history"],["chat","memory"],["soul","memory"],["vk","agents"],["vk","skills"],["vk","memory"]];
 const layers=new Map<string,SVGElement>(),clusterLinks=new Map<string,SVGElement>();
 const rendered=new Map<string,string>();
 let graphRevision=0;
@@ -102,7 +103,7 @@ function renderCluster(id:string,items:GraphRecord[]){
   if(born){const ring=svg("circle",{r:5,stroke:color,fill:"none",class:"birth-ring"});node.append(ring);ring.addEventListener("animationend",()=>ring.remove(),{once:true});}
   const title=svg("title");title.textContent=record.title;node.append(title);
   node.append(label(7,-7,record.title.replace(/\s+/g," ").slice(0,32),{"text-anchor":"start",fill:color,class:"record-label"+(i<3?" primary-label":"")}));
-  const inspect=(e:Event)=>{e.stopPropagation();selected=id;el("detail-title").textContent=record.title;el("detail-description").textContent=spheres.find(s=>s.id===id)!.name+" · запись #"+record.id;el("detail-items").replaceChildren(item("Запись",record.title));if(id==="history")void openChat(record.id);};
+  const inspect=(e:Event)=>{e.stopPropagation();selected=id;el("detail-title").textContent=record.title;el("detail-description").textContent=spheres.find(s=>s.id===id)!.name+" · запись #"+record.id;el("detail-items").replaceChildren(item("Запись",record.title));if(id==="history")void openChat(record.id);if(id==="vk")void showDetail("vk");};
   node.addEventListener("click",inspect);node.addEventListener("keydown",e=>{if((e as KeyboardEvent).key==="Enter")inspect(e);});
   layer.append(node);
  }
@@ -119,8 +120,9 @@ async function loadClusters(next:Record<string,number>){
    let data:GraphRecord[]=[];
    if(id==="history")data=(await request<Chat[]>("/api/conversations")).map(c=>({id:c.id,title:c.title}));
    else if(id==="chat"){if(current!==null)data=(await request<Message[]>("/api/messages?id="+current)).slice(-48).map(m=>({id:m.id,title:m.content}));}
+   else if(id==="vk")data=(await request<VkGroup[]>("/api/vk/groups")).map(g=>({id:g.id,title:g.title}));
    else data=(await request<Entry[]>("/api/entries?category="+id)).map(e=>({id:e.id,title:e.title}));
-   if(epoch!==graphRevision)return;renderCluster(id,data.slice(0,48));clusterKeys.set(id,key);
+   if(epoch!==graphRevision)return;renderCluster(id,data.slice(0,id==="vk"?50:48));clusterKeys.set(id,key);
   }catch{ /* retain last successful graph */ }
  }));
  if(epoch===graphRevision){relayout();updateStats();}
@@ -152,7 +154,7 @@ function relayout(){
 }
 function updateStats(){
  const recordCount=graph.querySelectorAll(".record-node").length,linkCount=graph.querySelectorAll(".link,.cross-link,.record-link").length;
- el("visible-nodes").textContent=String(7+recordCount);el("link-total").textContent=String(linkCount);
+ el("visible-nodes").textContent=String(1+spheres.length+recordCount);el("link-total").textContent=String(linkCount);
  const bars=el("segments");bars.replaceChildren();const max=Math.max(1,...Object.values(counts));
  for(const s of spheres){const row=document.createElement("div");row.className="segment-row";row.title=s.name+": "+(counts[s.id]??0)+" записей";const name=document.createElement("span");name.textContent=s.name;row.append(name);const meter=document.createElement("span");meter.className="segment-meter";for(let i=0;i<12;i++){const cell=document.createElement("i");if(i<Math.ceil((counts[s.id]??0)/max*12))cell.classList.add("filled","meter-"+s.id);meter.append(cell);}row.append(meter);bars.append(row);}
 }
@@ -176,8 +178,31 @@ function flashActivity(e:Activity){
 async function pollActivity(){if(activityBusy)return;activityBusy=true;try{const data=await request<{cursor:number;events:Activity[]}>("/api/atlas/activity"+(cursor===null?"":"?after="+cursor));cursor=data.cursor;for(const e of data.events.slice(-20))flashActivity(e);if(data.events.length)void update();}catch{}finally{activityBusy=false;}}
 
 function item(text:string,extra?:string){const d=document.createElement("div");d.className="detail-item";const a=document.createElement("strong");a.textContent=text;d.append(a);if(extra){const p=document.createElement("p");p.textContent=extra;d.append(p);}return d;}
-async function showDetail(id:string){selected=id;const epoch=++detailEpoch;for(const [k,g] of nodes)g.classList.toggle("selected",k===id);graph.classList.toggle("has-selection",id!=="core");for(const s of spheres)document.getElementById("link-"+s.id)?.classList.toggle("selected-link",s.id===id);const s=spheres.find(x=>x.id===id);el("detail-title").textContent=s?s.name+" · "+(counts[id]??0):"Ядро Amatsureina";el("detail-description").textContent=s?.desc??"Единая SQLite · шесть связанных сфер";const list=el("detail-items");list.replaceChildren();try{
+type VkGroup={id:number;title:string;url:string;status:string};
+function renderVk(list:HTMLElement,data:VkGroup[]){
+ const form=document.createElement("form");form.className="vk-form";
+ const url=document.createElement("input");url.placeholder="https://vk.ru/название";url.required=true;url.maxLength=512;url.setAttribute("aria-label","Ссылка на сообщество");
+ const title=document.createElement("input");title.placeholder="Название (необязательно)";title.maxLength=160;title.setAttribute("aria-label","Название сообщества");
+ const add=document.createElement("button");add.type="submit";add.textContent="＋ Добавить";
+ const status=document.createElement("p");status.setAttribute("role","status");form.append(url,title,add,status);
+ form.addEventListener("submit",async e=>{e.preventDefault();if(add.disabled)return;add.disabled=true;try{await request("/api/vk/groups",{url:url.value,title:title.value});await update();if(selected==="vk")await showDetail("vk");}catch(err){status.textContent=String(err);}finally{add.disabled=false;}});
+ list.append(form);
+ const info=document.createElement("p");info.textContent="Сообществ: "+data.length+" · API не подключён. Статистика и публикации недоступны.";list.append(info);
+ const search=document.createElement("input");search.placeholder="Поиск по названию или ссылке";search.setAttribute("aria-label","Поиск групп");search.className="vk-search";list.append(search);
+ const rows=document.createElement("div");list.append(rows);
+ function draw(){rows.replaceChildren();const q=search.value.toLowerCase();for(const g of data.filter(g=>(g.title+" "+g.url).toLowerCase().includes(q))){
+ const row=item(g.title,"Не подключено к VK API");row.classList.add("vk-row");
+ const actions=document.createElement("div");actions.className="vk-actions";
+ const link=document.createElement("a");link.href=g.url;link.target="_blank";link.rel="noopener noreferrer";link.textContent="Открыть ВК";
+ const remove=document.createElement("button");remove.textContent="Убрать из списка";remove.type="button";remove.addEventListener("click",async()=>{if(!confirm("Убрать сообщество только из локального списка?"))return;remove.disabled=true;try{await request("/api/vk/groups/remove",{id:g.id});await update();if(selected==="vk")await showDetail("vk");}catch(err){status.textContent=String(err);remove.disabled=false;}});
+ actions.append(link,remove);row.append(actions);rows.append(row);}
+ if(!rows.childElementCount)rows.append(item("Нет сообществ"));
+ }
+ search.addEventListener("input",draw);draw();
+}
+async function showDetail(id:string){selected=id;const epoch=++detailEpoch;for(const [k,g] of nodes)g.classList.toggle("selected",k===id);graph.classList.toggle("has-selection",id!=="core");for(const s of spheres)document.getElementById("link-"+s.id)?.classList.toggle("selected-link",s.id===id);const s=spheres.find(x=>x.id===id);el("detail-title").textContent=s?s.name+" · "+(counts[id]??0):"Ядро Amatsureina";el("detail-description").textContent=s?.desc??"Единая SQLite · семь связанных сфер";const list=el("detail-items");list.replaceChildren();try{
  if(id==="history"){const data=await request<Chat[]>("/api/conversations");if(epoch!==detailEpoch)return;for(const c of data){const b=document.createElement("button");b.className="history-item";b.textContent=c.title;b.addEventListener("click",()=>void openChat(c.id));list.append(b);}if(!data.length)list.append(item("История пока пуста"));}
+ else if(id==="vk"){const data=await request<VkGroup[]>("/api/vk/groups");if(epoch!==detailEpoch)return;renderVk(list,data);}
  else if(id==="chat")list.append(item("Текущий диалог",el("chat-title").textContent??""));
  else if(id==="core"){const h=await request<Health>("/api/health");if(epoch===detailEpoch)list.append(item("Core "+h.version,"SQLite · схема "+h.schema));}
  else{const data=await request<Entry[]>("/api/entries?category="+id);if(epoch!==detailEpoch)return;for(const e of data)list.append(item(e.title,e.content));if(!data.length)list.append(item("Записей пока нет"));}
@@ -185,7 +210,7 @@ async function showDetail(id:string){selected=id;const epoch=++detailEpoch;for(c
 function render(data:Message[]){const list=el("messages");list.replaceChildren();if(!data.length){const p=document.createElement("p");p.className="empty";p.textContent="Начни разговор. Сообщения сохраняются локально.";list.append(p);}for(const m of data){const block=document.createElement("article");block.className="message "+m.role;const a=document.createElement("small");a.textContent=m.role==="user"?"Ты":"Amatsureina";const p=document.createElement("p");p.textContent=m.content;block.append(a,p);list.append(block);}list.scrollTop=list.scrollHeight;}
 async function reloadChats(){chats=await request<Chat[]>("/api/conversations");}
 async function openChat(id:number){const epoch=++chatEpoch;try{const data=await request<Message[]>("/api/messages?id="+id);if(epoch!==chatEpoch)return;current=id;localStorage.setItem("amatsureina-current",String(id));el("chat-title").textContent=chats.find(c=>c.id===id)?.title??"Чат";render(data);void loadClusters(counts);el("chat-status").textContent="";}catch(e){el("chat-status").textContent=String(e);}}
-async function update(){try{const [h,u]=await Promise.all([request<Health>("/api/health"),request<Overview>("/api/universe")]);for(const s of spheres){const n=u.counts[s.id]??0;const g=nodes.get(s.id)!;numbers.get(s.id)!.textContent=String(n);g.classList.toggle("has-data",n>0);if(counts[s.id]!==undefined&&counts[s.id]!==n){g.classList.remove("pulse");void g.getBoundingClientRect();g.classList.add("pulse");const line=document.getElementById("link-"+s.id)!;line.classList.remove("signal");void line.getBoundingClientRect();line.classList.add("signal");}}counts=u.counts;void loadClusters(u.counts);el("node-total").textContent=String(7+Object.values(u.counts).reduce((a,b)=>a+b,0));el("connection").textContent="● Core "+h.version;graph.classList.remove("offline");const s=spheres.find(x=>x.id===selected);if(s)el("detail-title").textContent=s.name+" · "+(counts[s.id]??0);}catch{el("connection").textContent="● Ядро недоступно";graph.classList.add("offline");}}
+async function update(){try{const [h,u]=await Promise.all([request<Health>("/api/health"),request<Overview>("/api/universe")]);for(const s of spheres){const n=u.counts[s.id]??0;const g=nodes.get(s.id)!;numbers.get(s.id)!.textContent=String(n);g.classList.toggle("has-data",n>0);if(counts[s.id]!==undefined&&counts[s.id]!==n){g.classList.remove("pulse");void g.getBoundingClientRect();g.classList.add("pulse");const line=document.getElementById("link-"+s.id)!;line.classList.remove("signal");void line.getBoundingClientRect();line.classList.add("signal");}}counts=u.counts;void loadClusters(u.counts);el("node-total").textContent=String(1+spheres.length+Object.values(u.counts).reduce((a,b)=>a+b,0));el("connection").textContent="● Core "+h.version;graph.classList.remove("offline");const s=spheres.find(x=>x.id===selected);if(s)el("detail-title").textContent=s.name+" · "+(counts[s.id]??0);}catch{el("connection").textContent="● Ядро недоступно";graph.classList.add("offline");}}
 async function diagnostics(){try{const [d,events]=await Promise.all([request<Diagnostics>("/api/diagnostics"),request<{message:string;created_at:string}[]>("/api/events")]);const b=el("diagnostic-body");b.replaceChildren(item("Стабильность",d.score===null?"Проверка…":d.score+"%"),item("Запуск",String(d.startup_ms??"—")+" мс"),item("Время работы",d.uptime_seconds+" с"),item("Восстановление",d.recovered?"После аварии":"Обычный запуск"));for(const [k,v] of Object.entries(d.checks))b.append(item(k,(v===null?"Ожидание":v?"OK":"Ошибка")+" · "+(d.details[k]??"")));b.append(item("Журнал ядра"));for(const e of events)b.append(item(e.created_at,e.message));}catch(e){el("diagnostic-body").textContent=String(e);}}
 initGraph();
 applyCamera();
