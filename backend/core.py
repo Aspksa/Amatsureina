@@ -5,7 +5,7 @@ import sqlite3
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
 DB = DATA / "amatsureina.sqlite3"
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 SCHEMA_VERSION = 1
 
 @contextmanager
@@ -52,3 +52,23 @@ def events(path=DB):
     with connect(path) as conn:
         return [dict(row) for row in conn.execute(
             "SELECT id,kind,message,created_at FROM events ORDER BY id DESC LIMIT 20")]
+
+
+def check_integrity(path=DB, full=True):
+    with connect(path) as conn:
+        pragma = "PRAGMA integrity_check" if full else "PRAGMA quick_check"
+        rows = [row[0] for row in conn.execute(pragma)]
+        if rows != ["ok"]:
+            raise RuntimeError("SQLite integrity check failed: " + "; ".join(rows[:5]))
+        if conn.execute("PRAGMA foreign_key_check").fetchone() is not None:
+            raise RuntimeError("SQLite foreign key check failed")
+    return "ok"
+
+
+def maintain(path=DB, full=False):
+    check_integrity(path, full=full)
+    with connect(path) as conn:
+        conn.execute("PRAGMA optimize")
+        conn.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()
+        conn.execute("INSERT INTO settings(key,value) VALUES('last_maintenance',strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+    return "ok"

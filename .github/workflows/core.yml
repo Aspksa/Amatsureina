@@ -11,6 +11,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: node scripts/build.mjs
+      - run: python -c "from backend.bootstrap import verify_sources, prepare_frontend; verify_sources(); prepare_frontend()"
       - run: node --check dist/app.js
       - run: python -m unittest discover -s tests -v

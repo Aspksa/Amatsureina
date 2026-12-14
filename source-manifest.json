@@ -1,0 +1,13 @@
+{
+  "Amatsureina.bat": "841e60d9292ed0820621f6e6378abb8985aaeca4d26425b6f09c64695fc9541c",
+  "backend/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "backend/bootstrap.py": "1f7d9f7226baf11a2eef4ce9af143b12f8fa01a3dc708d7574ee530981c10b70",
+  "backend/core.py": "e7a4a650916baa593df3a0ef297c69bcbc064cb4b13883d6cdf448143b99dbe6",
+  "backend/server.py": "6b7b82a4179d07b720ade06102d237c08e77aa9beadcd7b5d23dcd49d165e0dc",
+  "frontend/app.ts": "aa7bd190c7670d7f42ea2945115065825aa57d5570133933779250c264cf332b",
+  "frontend/index.html": "c280ffc39c1bbadc691e9068f1863b0263bd0e07ada2126c85ed3fc9be005b4a",
+  "frontend/style.css": "0a775be80160fbb5c7df74f89dbf7b114530275b677390fba71eb2761e02983a",
+  "scripts/build.mjs": "66f6736b5f65fe44657e4b83e3214f058c951f8104df272180c68d9cd75393ca",
+  "scripts/launch.ps1": "352723607e1a897b595c1efe157b5a4ca009945a3b9a7c63e8c69173343e7a7a",
+  "scripts/update_manifest.py": "72ef02f4902e5df32eaecebf0ce649bcc15acc392aa591f95f6282c2663d6434"
+}

@@ -21,5 +21,21 @@ class CoreTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 core.initialize(path)
 
+    def test_integrity_and_maintenance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "test.sqlite3"
+            core.initialize(path)
+            self.assertEqual(core.check_integrity(path), "ok")
+            self.assertEqual(core.maintain(path, full=True), "ok")
+            with core.connect(path) as conn:
+                self.assertIsNotNone(conn.execute("SELECT value FROM settings WHERE key='last_maintenance'").fetchone())
+
+    def test_corruption_detected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "test.sqlite3"
+            path.write_bytes(b"not a sqlite database" * 100)
+            with self.assertRaises((RuntimeError, __import__("sqlite3").DatabaseError)):
+                core.check_integrity(path)
+
 if __name__ == "__main__":
     unittest.main()
