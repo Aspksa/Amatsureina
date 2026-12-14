@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Amatsureina</title>
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<main>
+<header><p class="eyebrow">AMATSUREINA / CORE</p><h1>Императрица двадцати хвостов</h1><p>Локальное ядро системы</p></header>
+<section aria-label="Состояние ядра" class="panel">
+<h2>Состояние</h2><dl><div><dt>Ядро</dt><dd id="core">Подключение…</dd></div><div><dt>SQLite</dt><dd id="db">—</dd></div><div><dt>Версия</dt><dd id="version">—</dd></div><div><dt>Схема базы</dt><dd id="schema">—</dd></div></dl>
+<button id="refresh" type="button">Обновить</button>
+<p id="error" role="status"></p></section>
+<section class="panel"><h2>Журнал ядра</h2><ol id="events"></ol></section>
+</main></body></html>
