@@ -10,7 +10,7 @@ class CoreTests(unittest.TestCase):
             core.initialize(path)
             core.record_event("test", "persistent", path)
             core.initialize(path)
-            self.assertEqual(core.health(path)["schema"], 2)
+            self.assertEqual(core.health(path)["schema"], 3)
             self.assertEqual(core.events(path)[0]["message"], "persistent")
 
     def test_newer_schema_is_rejected(self):

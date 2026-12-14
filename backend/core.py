@@ -5,8 +5,8 @@ import sqlite3
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
 DB = DATA / "amatsureina.sqlite3"
-VERSION = "0.5.0"
-SCHEMA_VERSION = 2
+VERSION = "0.6.0"
+SCHEMA_VERSION = 3
 
 @contextmanager
 def connect(path=DB):
@@ -43,6 +43,22 @@ def initialize(path=DB):
             conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id,id)")
             conn.execute("CREATE TABLE IF NOT EXISTS universe_entries (id INTEGER PRIMARY KEY, category TEXT NOT NULL CHECK(category IN ('agents','skills','soul','memory')), title TEXT NOT NULL, content TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
             conn.execute("PRAGMA user_version=2")
+        if version < 3:
+            conn.execute("""CREATE TABLE IF NOT EXISTS atlas_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL,
+                target TEXT NOT NULL, kind TEXT NOT NULL, message TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""")
+            conn.execute("""CREATE TRIGGER IF NOT EXISTS atlas_new_entry AFTER INSERT ON universe_entries
+                BEGIN INSERT INTO atlas_events(source,target,kind,message)
+                VALUES('core',NEW.category,'record_created',NEW.title); END""")
+            conn.execute("""CREATE TRIGGER IF NOT EXISTS atlas_new_chat AFTER INSERT ON conversations
+                BEGIN INSERT INTO atlas_events(source,target,kind,message)
+                VALUES('core','history','conversation_created','Новый диалог'); END""")
+            conn.execute("""CREATE TRIGGER IF NOT EXISTS atlas_new_message AFTER INSERT ON messages
+                BEGIN INSERT INTO atlas_events(source,target,kind,message)
+                VALUES('chat','history','message_saved','Сообщение сохранено'); END""")
+            conn.execute("PRAGMA user_version=3")
 
 def record_event(kind, message, path=DB):
     with connect(path) as conn:

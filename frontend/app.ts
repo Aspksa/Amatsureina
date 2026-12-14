@@ -26,6 +26,9 @@ let current:number|null=null, chats:Chat[]=[], counts:Record<string,number>={}, 
 const nodes=new Map<string,SVGElement>(),numbers=new Map<string,SVGElement>();
 const positions:Record<string,[number,number]>={soul:[180,125],agents:[460,155],skills:[128,353],memory:[500,365],history:[216,515],chat:[430,518]};
 const origin:[number,number]=[320,290];
+const anchors=JSON.parse(JSON.stringify(positions)) as Record<string,[number,number]>;
+const clusterSize=new Map<string,number>(), previousIds=new Map<string,Set<number>>();
+const crossPairs=[["soul","agents"],["skills","agents"],["chat","history"],["chat","memory"],["soul","memory"]];
 const layers=new Map<string,SVGElement>(),clusterLinks=new Map<string,SVGElement>();
 const rendered=new Map<string,string>();
 let graphRevision=0;
@@ -33,7 +36,7 @@ function initGraph(){
  const defs=svg("defs");
  for(const [id,color] of [["core","#f8f2de"],...spheres.map(s=>[s.id,s.color])]){
   const g=svg("radialGradient",{id:"glow-"+id});
-  for(const [offset,opacity] of [[0,.95],[9,.8],[25,.27],[55,.07],[100,0]])g.append(svg("stop",{offset:offset+"%","stop-color":color,"stop-opacity":opacity}));
+  for(const [offset,opacity] of [[0,1],[5,1],[11,.85],[23,.36],[48,.10],[74,.025],[100,0]])g.append(svg("stop",{offset:offset+"%","stop-color":color,"stop-opacity":opacity}));
   defs.append(g);
  }
  graph.append(defs);
@@ -50,8 +53,8 @@ function initGraph(){
  }
  graph.append(links);
  const cross=svg("g",{class:"cross-links","aria-hidden":"true"});
- for(const [a,b] of [["soul","agents"],["skills","agents"],["chat","history"],["chat","memory"],["soul","memory"]]){
-  const [x,y]=positions[a],[u,v]=positions[b];cross.append(svg("path",{d:"M"+x+" "+y+" L"+u+" "+v,stroke:"#887e68",class:"cross-link"}));
+ for(const [a,b] of crossPairs){
+  const [x,y]=positions[a],[u,v]=positions[b];cross.append(svg("path",{d:"M"+x+" "+y+" L"+u+" "+v,stroke:"#887e68",class:"cross-link",id:"cross-"+a+"-"+b}));
  }
  graph.append(cross);
  for(const s of spheres){
@@ -60,6 +63,7 @@ function initGraph(){
   const branch=svg("g",{class:"branches"}), records=svg("g",{class:"record-nodes"});
   clusterLinks.set(s.id,branch);layers.set(s.id,records);g.append(branch,records);
   g.append(svg("circle",{r:53,fill:"url(#glow-"+s.id+")",class:"halo"}),svg("circle",{r:28,stroke:s.color,class:"rim outer"}),svg("circle",{r:18,stroke:s.color,class:"rim"}),svg("circle",{r:7,fill:s.color,opacity:.34}),svg("circle",{r:3.6,fill:"#fff9df",class:"seed"}));
+  g.append(svg("path",{d:"M-13 0H13 M0 -13V13 M-5 -5L5 5 M5 -5L-5 5",stroke:s.color,"stroke-width":.6,opacity:.8,class:"star-rays"}));
   const tag=svg("g",{class:"node-tag",transform:"translate(0 32)"});
   const w=Math.max(54,s.name.length*6.8+22);
   tag.append(svg("rect",{x:-w/2,y:-10,width:w,height:20,rx:2,fill:"#100e0b",stroke:s.color,class:"tag-bg"}),label(0,4,s.name,{fill:s.color,class:"sphere-name"}));g.append(tag);
@@ -69,27 +73,41 @@ function initGraph(){
   graph.append(g);nodes.set(s.id,g);
  }
  const core=svg("g",{transform:"translate("+origin.join(" ")+")",tabindex:0,role:"button","aria-label":"Ядро",class:"core-node"});
- core.append(svg("circle",{r:75,fill:"url(#glow-core)",class:"halo"}),svg("circle",{r:20,class:"core-ring"}),svg("circle",{r:10,class:"core-ring inner"}),svg("path",{d:"M-19 0H19 M0 -19V19 M-8 -8L8 8 M8 -8L-8 8",stroke:"#fff9ed","stroke-width":.6,opacity:.8}),svg("circle",{r:4,fill:"#fff9ed",class:"core-seed"}),label(0,35,"AMATSUREINA",{fill:"#efeadb","font-size":10,"letter-spacing":1.1}),label(0,48,"CORE",{fill:"#b4ada0","font-size":8}));
+ core.append(svg("circle",{r:75,fill:"url(#glow-core)",class:"halo"}),svg("circle",{r:20,class:"core-ring"}),svg("circle",{r:10,class:"core-ring inner"}),svg("path",{d:"M-30 0H30 M0 -30V30 M-12 -12L12 12 M12 -12L-12 12 M-22 -8L22 8 M8 -22L-8 22",stroke:"#fff9ed","stroke-width":.6,opacity:.8}),svg("circle",{r:4,fill:"#fff9ed",class:"core-seed"}),label(0,35,"AMATSUREINA",{fill:"#efeadb","font-size":10,"letter-spacing":1.1}),label(0,48,"CORE",{fill:"#b4ada0","font-size":8}));
  core.addEventListener("click",()=>void showDetail("core"));core.addEventListener("keydown",e=>{const k=(e as KeyboardEvent).key;if(k==="Enter"||k===" "){e.preventDefault();void showDetail("core");}});graph.append(core);
 }
 type GraphRecord={id:number;title:string};
 function renderCluster(id:string,items:GraphRecord[]){
  const signature=JSON.stringify(items);if(rendered.get(id)===signature)return;rendered.set(id,signature);
- const color=spheres.find(s=>s.id===id)!.color, layer=layers.get(id)!, lines=clusterLinks.get(id)!;
+ const color=spheres.find(s=>s.id===id)!.color,layer=layers.get(id)!,lines=clusterLinks.get(id)!;
+ const prior=previousIds.get(id),next=new Set(items.map(x=>x.id));previousIds.set(id,next);
  layer.replaceChildren();lines.replaceChildren();
- const points:[number,number][]=[];
- for(const [i,record] of items.slice(0,24).entries()){
-  const angle=i*2.399963+record.id*.017,r=35+Math.sqrt(i+1)*12;
-  const x=Math.cos(angle)*r,y=Math.sin(angle)*r*.82;
-  points.push([x,y]);
-  const [px,py]=i>1?points[Math.floor((i-1)/2)]:[0,0];
-  lines.append(svg("line",{x1:px,y1:py,x2:x,y2:y,stroke:color,class:"record-link"}));
-  const node=svg("g",{transform:"translate("+x+" "+y+")",class:"record-node"});
-  node.append(svg("circle",{r:16,fill:"url(#glow-"+id+")"}),svg("circle",{r:i%4===0?3.5:2,fill:color}),svg("circle",{r:1.2,fill:"#fff5e0"}));
+ const points=items.map((record,i)=>{const a=i*2.399963+record.id*.017,r=31+Math.sqrt(i+1)*8.5;return {x:Math.cos(a)*r,y:Math.sin(a)*r*.85};});
+ // Bounded local spring/repulsion solver; no perpetual quadratic simulation.
+ for(let step=0;step<36;step++){
+  for(let i=0;i<points.length;i++){
+   const p=points[i];let fx=-p.x*.016,fy=-p.y*.016;
+   for(let j=0;j<points.length;j++){if(i===j)continue;const q=points[j],dx=p.x-q.x,dy=p.y-q.y,d=Math.max(.2,Math.hypot(dx,dy));if(d<15){fx+=dx/d*(15-d)*.13;fy+=dy/d*(15-d)*.13;}}
+   const parent=i>1?points[Math.floor((i-1)/2)]:{x:0,y:0};const dx=parent.x-p.x,dy=parent.y-p.y,d=Math.max(.2,Math.hypot(dx,dy));if(d>36){fx+=dx/d*(d-36)*.035;fy+=dy/d*(d-36)*.035;}
+   p.x+=fx;p.y+=fy;const r=Math.hypot(p.x,p.y);if(r<30){const a=Math.atan2(p.y,p.x);p.x=Math.cos(a)*30;p.y=Math.sin(a)*30;}
+  }
+ }
+ for(const [i,record] of items.entries()){
+  const {x,y}=points[i],parent=i>1?points[Math.floor((i-1)/2)]:{x:0,y:0},born=prior!==undefined&&!prior.has(record.id);
+  lines.append(svg("line",{x1:parent.x,y1:parent.y,x2:x,y2:y,stroke:color,class:"record-link"+(born?" new-link":"")}));
+  if(i>2&&i%3===0){const q=points[i-1];lines.append(svg("line",{x1:q.x,y1:q.y,x2:x,y2:y,stroke:color,class:"record-link extra-link"}));}
+  const node=svg("g",{transform:"translate("+x+" "+y+")",class:"record-node"+(born?" newborn":""),tabindex:0,role:"button","aria-label":record.title});
+  const light=svg("g",{class:"record-light "+("twinkle-"+(record.id%4))});
+  light.append(svg("circle",{r:20,fill:"url(#glow-"+id+")"}),svg("circle",{r:i%4===0?3.5:2,fill:color}),svg("circle",{r:1.2,fill:"#fff5e0"}));node.append(light);
+  if(born){const ring=svg("circle",{r:5,stroke:color,fill:"none",class:"birth-ring"});node.append(ring);ring.addEventListener("animationend",()=>ring.remove(),{once:true});}
   const title=svg("title");title.textContent=record.title;node.append(title);
-  if(i<3){const t=label(7,-7,record.title.replace(/\s+/g," ").slice(0,16),{"text-anchor":"start",fill:color,class:"record-label"});node.append(t);}
+  node.append(label(7,-7,record.title.replace(/\s+/g," ").slice(0,32),{"text-anchor":"start",fill:color,class:"record-label"+(i<3?" primary-label":"")}));
+  const inspect=(e:Event)=>{e.stopPropagation();selected=id;el("detail-title").textContent=record.title;el("detail-description").textContent=spheres.find(s=>s.id===id)!.name+" · запись #"+record.id;el("detail-items").replaceChildren(item("Запись",record.title));if(id==="history")void openChat(record.id);};
+  node.addEventListener("click",inspect);node.addEventListener("keydown",e=>{if((e as KeyboardEvent).key==="Enter")inspect(e);});
   layer.append(node);
  }
+ clusterSize.set(id,Math.max(58,...points.map(p=>Math.hypot(p.x,p.y)+18)));
+ if(prior&&items.some(r=>!prior.has(r.id))) growth=true;
 }
 async function loadClusters(next:Record<string,number>){
  const epoch=++graphRevision;
@@ -100,14 +118,63 @@ async function loadClusters(next:Record<string,number>){
   try{
    let data:GraphRecord[]=[];
    if(id==="history")data=(await request<Chat[]>("/api/conversations")).map(c=>({id:c.id,title:c.title}));
-   else if(id==="chat"){if(current!==null)data=(await request<Message[]>("/api/messages?id="+current)).slice(-24).map(m=>({id:m.id,title:m.content}));}
+   else if(id==="chat"){if(current!==null)data=(await request<Message[]>("/api/messages?id="+current)).slice(-48).map(m=>({id:m.id,title:m.content}));}
    else data=(await request<Entry[]>("/api/entries?category="+id)).map(e=>({id:e.id,title:e.title}));
-   if(epoch!==graphRevision)return;renderCluster(id,data.slice(0,24));clusterKeys.set(id,key);
+   if(epoch!==graphRevision)return;renderCluster(id,data.slice(0,48));clusterKeys.set(id,key);
   }catch{ /* retain last successful graph */ }
  }));
+ if(epoch===graphRevision){relayout();updateStats();}
 }
 const clusterKeys=new Map<string,string>();
-function setZoom(next:number){zoom=Math.min(6,Math.max(1,next));if(zoom===1){cx=320;cy=320;}const size=640/zoom;cx=Math.max(size/2,Math.min(640-size/2,cx));cy=Math.max(size/2,Math.min(640-size/2,cy));graph.setAttribute("viewBox",[cx-size/2,cy-size/2,size,size].join(" "));}
+let growth=false, layoutLoaded=false, layoutEpoch=0, saveTimer=0, cameraFrame=0, manualCamera=false;
+let camera={x:320,y:320,z:1};
+const clamp=(n:number,a:number,b:number)=>Math.max(a,Math.min(b,n));
+function drawPositions(){
+ for(const s of spheres){const [x,y]=positions[s.id];nodes.get(s.id)!.setAttribute("transform","translate("+x+" "+y+")");document.getElementById("link-"+s.id)!.setAttribute("d","M"+origin.join(" ")+" L"+x+" "+y);}
+ for(const [a,b] of crossPairs){const [x,y]=positions[a],[u,v]=positions[b];document.getElementById("cross-"+a+"-"+b)!.setAttribute("d","M"+x+" "+y+" L"+u+" "+v);}
+}
+async function loadLayout(){try{const p=await request<Record<string,[number,number]>>("/api/atlas/layout");for(const s of spheres){const v=p[s.id];if(Array.isArray(v)&&v.length===2&&v.every(Number.isFinite))positions[s.id]=v;}drawPositions();}catch{}finally{layoutLoaded=true;}}
+function relayout(){
+ if(!layoutLoaded)return;
+ const target=JSON.parse(JSON.stringify(positions)) as Record<string,[number,number]>;
+ for(let step=0;step<65;step++){
+  for(const s of spheres){
+   const p=target[s.id],a=anchors[s.id];let fx=(a[0]-p[0])*.025,fy=(a[1]-p[1])*.025;
+   for(const t of spheres){if(t.id===s.id)continue;const q=target[t.id],dx=p[0]-q[0],dy=p[1]-q[1],d=Math.max(.2,Math.hypot(dx,dy)),gap=(clusterSize.get(s.id)??58)+(clusterSize.get(t.id)??58)+20;if(d<gap){fx+=dx/d*(gap-d)*.15;fy+=dy/d*(gap-d)*.15;}}
+   const dx=p[0]-origin[0],dy=p[1]-origin[1],d=Math.max(.2,Math.hypot(dx,dy));if(d<105){fx+=dx/d*(105-d)*.25;fy+=dy/d*(105-d)*.25;}
+   const margin=Math.min(115,Math.max(60,clusterSize.get(s.id)??58));p[0]=clamp(p[0]+fx,margin,640-margin);p[1]=clamp(p[1]+fy,margin,640-margin);
+  }
+ }
+ const moved=spheres.some(s=>Math.hypot(target[s.id][0]-positions[s.id][0],target[s.id][1]-positions[s.id][1])>.8);
+ if(moved){const epoch=++layoutEpoch,start=performance.now(),from=JSON.parse(JSON.stringify(positions)) as Record<string,[number,number]>;
+ const tick=(now:number)=>{if(epoch!==layoutEpoch)return;const t=clamp((now-start)/650,0,1),e=1-Math.pow(1-t,3);for(const s of spheres){const p=from[s.id],q=target[s.id];positions[s.id]=[p[0]+(q[0]-p[0])*e,p[1]+(q[1]-p[1])*e];}drawPositions();if(t<1)requestAnimationFrame(tick);else{clearTimeout(saveTimer);saveTimer=window.setTimeout(()=>void request("/api/atlas/layout",{positions}).catch(()=>{}),500);}};requestAnimationFrame(tick);}
+ if(growth&&!manualCamera){const n=Math.min(.9,zoom);setZoom(n);growth=false;}else if(growth){growth=false;}
+}
+function updateStats(){
+ const recordCount=graph.querySelectorAll(".record-node").length,linkCount=graph.querySelectorAll(".link,.cross-link,.record-link").length;
+ el("visible-nodes").textContent=String(7+recordCount);el("link-total").textContent=String(linkCount);
+ const bars=el("segments");bars.replaceChildren();const max=Math.max(1,...Object.values(counts));
+ for(const s of spheres){const row=document.createElement("div");row.className="segment-row";row.title=s.name+": "+(counts[s.id]??0)+" записей";const name=document.createElement("span");name.textContent=s.name;row.append(name);const meter=document.createElement("span");meter.className="segment-meter";for(let i=0;i<12;i++){const cell=document.createElement("i");if(i<Math.ceil((counts[s.id]??0)/max*12))cell.classList.add("filled","meter-"+s.id);meter.append(cell);}row.append(meter);bars.append(row);}
+}
+function applyCamera(){const size=640/camera.z;graph.setAttribute("viewBox",[camera.x-size/2,camera.y-size/2,size,size].join(" "));graph.classList.toggle("zoom-detail",camera.z>=2);graph.classList.toggle("zoom-far",camera.z<1.15);el("zoom-value").textContent=camera.z.toFixed(1)+"×";}
+function setZoom(next:number,instant=false){zoom=clamp(next,.65,20);if(zoom<=1){cx=320;cy=320;}const size=640/zoom;cx=size>=640?320:clamp(cx,size/2,640-size/2);cy=size>=640?320:clamp(cy,size/2,640-size/2);cancelAnimationFrame(cameraFrame);const from={...camera},to={x:cx,y:cy,z:zoom},start=performance.now();
+ if(instant||matchMedia("(prefers-reduced-motion: reduce)").matches){camera=to;applyCamera();return;}
+ const tick=(now:number)=>{const t=clamp((now-start)/220,0,1),e=1-Math.pow(1-t,3);camera={x:from.x+(to.x-from.x)*e,y:from.y+(to.y-from.y)*e,z:from.z+(to.z-from.z)*e};applyCamera();if(t<1)cameraFrame=requestAnimationFrame(tick);};cameraFrame=requestAnimationFrame(tick);
+}
+let drag:{x:number;y:number;cx:number;cy:number}|null=null;
+graph.addEventListener("pointerdown",e=>{if((e.target as Element).closest(".sphere,.core-node"))return;manualCamera=true;drag={x:e.clientX,y:e.clientY,cx:camera.x,cy:camera.y};graph.setPointerCapture(e.pointerId);graph.classList.add("dragging");});
+graph.addEventListener("pointermove",e=>{if(!drag)return;const rect=graph.getBoundingClientRect(),scale=640/zoom/Math.max(1,Math.min(rect.width,rect.height));cx=drag.cx-(e.clientX-drag.x)*scale;cy=drag.cy-(e.clientY-drag.y)*scale;setZoom(zoom,true);});
+function endDrag(){drag=null;graph.classList.remove("dragging");}
+graph.addEventListener("pointerup",endDrag);graph.addEventListener("pointercancel",endDrag);
+type Activity={id:number;source:string;target:string;kind:string;message:string};
+let cursor:number|null=null,activityBusy=false;
+function flashActivity(e:Activity){
+ el("process").textContent=e.message;for(const id of [e.source,e.target]){const n=nodes.get(id);if(n){n.classList.toggle("module-error",e.kind==="error"&&id===e.target);if(e.kind==="recovered")n.classList.remove("module-error");n.classList.remove("pulse");void n.getBoundingClientRect();n.classList.add("pulse");}}
+ const a=e.source==="core"?origin:positions[e.source],b=e.target==="core"?origin:positions[e.target];if(!a||!b)return;
+ const trace=svg("path",{d:"M"+a.join(" ")+" L"+b.join(" "),stroke:spheres.find(s=>s.id===e.target)?.color??"#fff",class:"activity-trace",pathLength:1});graph.append(trace);trace.addEventListener("animationend",()=>trace.remove(),{once:true});setTimeout(()=>trace.remove(),1800);
+}
+async function pollActivity(){if(activityBusy)return;activityBusy=true;try{const data=await request<{cursor:number;events:Activity[]}>("/api/atlas/activity"+(cursor===null?"":"?after="+cursor));cursor=data.cursor;for(const e of data.events.slice(-20))flashActivity(e);if(data.events.length)void update();}catch{}finally{activityBusy=false;}}
+
 function item(text:string,extra?:string){const d=document.createElement("div");d.className="detail-item";const a=document.createElement("strong");a.textContent=text;d.append(a);if(extra){const p=document.createElement("p");p.textContent=extra;d.append(p);}return d;}
 async function showDetail(id:string){selected=id;const epoch=++detailEpoch;for(const [k,g] of nodes)g.classList.toggle("selected",k===id);graph.classList.toggle("has-selection",id!=="core");for(const s of spheres)document.getElementById("link-"+s.id)?.classList.toggle("selected-link",s.id===id);const s=spheres.find(x=>x.id===id);el("detail-title").textContent=s?s.name+" · "+(counts[id]??0):"Ядро Amatsureina";el("detail-description").textContent=s?.desc??"Единая SQLite · шесть связанных сфер";const list=el("detail-items");list.replaceChildren();try{
  if(id==="history"){const data=await request<Chat[]>("/api/conversations");if(epoch!==detailEpoch)return;for(const c of data){const b=document.createElement("button");b.className="history-item";b.textContent=c.title;b.addEventListener("click",()=>void openChat(c.id));list.append(b);}if(!data.length)list.append(item("История пока пуста"));}
@@ -121,9 +188,12 @@ async function openChat(id:number){const epoch=++chatEpoch;try{const data=await 
 async function update(){try{const [h,u]=await Promise.all([request<Health>("/api/health"),request<Overview>("/api/universe")]);for(const s of spheres){const n=u.counts[s.id]??0;const g=nodes.get(s.id)!;numbers.get(s.id)!.textContent=String(n);g.classList.toggle("has-data",n>0);if(counts[s.id]!==undefined&&counts[s.id]!==n){g.classList.remove("pulse");void g.getBoundingClientRect();g.classList.add("pulse");const line=document.getElementById("link-"+s.id)!;line.classList.remove("signal");void line.getBoundingClientRect();line.classList.add("signal");}}counts=u.counts;void loadClusters(u.counts);el("node-total").textContent=String(7+Object.values(u.counts).reduce((a,b)=>a+b,0));el("connection").textContent="● Core "+h.version;graph.classList.remove("offline");const s=spheres.find(x=>x.id===selected);if(s)el("detail-title").textContent=s.name+" · "+(counts[s.id]??0);}catch{el("connection").textContent="● Ядро недоступно";graph.classList.add("offline");}}
 async function diagnostics(){try{const [d,events]=await Promise.all([request<Diagnostics>("/api/diagnostics"),request<{message:string;created_at:string}[]>("/api/events")]);const b=el("diagnostic-body");b.replaceChildren(item("Стабильность",d.score===null?"Проверка…":d.score+"%"),item("Запуск",String(d.startup_ms??"—")+" мс"),item("Время работы",d.uptime_seconds+" с"),item("Восстановление",d.recovered?"После аварии":"Обычный запуск"));for(const [k,v] of Object.entries(d.checks))b.append(item(k,(v===null?"Ожидание":v?"OK":"Ошибка")+" · "+(d.details[k]??"")));b.append(item("Журнал ядра"));for(const e of events)b.append(item(e.created_at,e.message));}catch(e){el("diagnostic-body").textContent=String(e);}}
 initGraph();
+applyCamera();
+void loadLayout().then(()=>{relayout();});
+void pollActivity();setInterval(()=>void pollActivity(),2000);
 for(const s of spheres){const b=document.createElement("button");b.className="legend-key";const dot=document.createElement("span");dot.className="legend-dot";dot.setAttribute("data-color",s.id);b.append(dot,document.createTextNode(s.name));b.addEventListener("click",()=>void showDetail(s.id));el("legend").append(b);}
-el("plus").addEventListener("click",()=>setZoom(zoom*1.25));el("minus").addEventListener("click",()=>setZoom(zoom/1.25));el("reset").addEventListener("click",()=>setZoom(1));
-graph.addEventListener("wheel",e=>{e.preventDefault();const p=graph.createSVGPoint();p.x=e.clientX;p.y=e.clientY;const m=graph.getScreenCTM();if(m){const q=p.matrixTransform(m.inverse()),n=Math.min(6,Math.max(1,zoom*(e.deltaY<0?1.15:1/1.15)));cx=q.x+(cx-q.x)*zoom/n;cy=q.y+(cy-q.y)*zoom/n;setZoom(n);}}, {passive:false});
+el("plus").addEventListener("click",()=>{manualCamera=true;setZoom(zoom*1.25);});el("minus").addEventListener("click",()=>{manualCamera=true;setZoom(zoom/1.25);});el("reset").addEventListener("click",()=>{manualCamera=false;setZoom(.9);});
+graph.addEventListener("wheel",e=>{e.preventDefault();manualCamera=true;const p=graph.createSVGPoint();p.x=e.clientX;p.y=e.clientY;const m=graph.getScreenCTM();if(m){const q=p.matrixTransform(m.inverse()),n=Math.min(20,Math.max(.65,zoom*(e.deltaY<0?1.15:1/1.15)));cx=q.x+(cx-q.x)*zoom/n;cy=q.y+(cy-q.y)*zoom/n;setZoom(n);}}, {passive:false});
 el("full").addEventListener("click",()=>{const p=document.fullscreenElement?document.exitFullscreen():el("universe").requestFullscreen();void p.catch(e=>{el("detail-description").textContent=String(e);});});
 el("settings").addEventListener("click",()=>{(el("diagnostic") as HTMLDialogElement).showModal();void diagnostics();});el("close").addEventListener("click",()=> (el("diagnostic") as HTMLDialogElement).close());el("refresh").addEventListener("click",()=>void diagnostics());
 el("new-chat").addEventListener("click",async()=>{const b=el("new-chat") as HTMLButtonElement;if(b.disabled)return;b.disabled=true;try{const c=await request<Chat>("/api/conversations",{});await reloadChats();await openChat(c.id);await update();if(selected==="history")await showDetail("history");}catch(e){el("chat-status").textContent=String(e);}finally{b.disabled=false;}});

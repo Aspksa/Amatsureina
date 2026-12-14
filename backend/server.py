@@ -10,7 +10,7 @@ import secrets
 import threading
 import time
 from urllib.request import build_opener, ProxyHandler
-from . import core, bootstrap, backups, diagnostics, universe
+from . import core, bootstrap, backups, diagnostics, universe, atlas
 from urllib.parse import urlsplit, parse_qs
 
 DIST = core.ROOT / "dist"
@@ -41,6 +41,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(200, core.health())
             elif self.path == "/api/diagnostics":
                 self.json(200, self.server.diagnostics.snapshot())
+            elif self.path == "/api/atlas/layout":
+                self.json(200, atlas.get_layout())
+            elif self.path.startswith("/api/atlas/activity"):
+                params = parse_qs(urlsplit(self.path).query)
+                after = int(params["after"][0]) if "after" in params else None
+                self.json(200, atlas.activity(after))
             elif self.path == "/api/universe":
                 self.json(200, universe.overview())
             elif self.path == "/api/conversations":
@@ -85,7 +91,9 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(length))
             if not isinstance(body, dict):
                 raise ValueError("Object required")
-            if self.path == "/api/conversations":
+            if self.path == "/api/atlas/layout":
+                self.json(200, atlas.save_layout(body["positions"]))
+            elif self.path == "/api/conversations":
                 self.json(201, universe.new_conversation())
             elif self.path == "/api/messages":
                 self.json(201, universe.save_message(int(body["id"]), body["content"]))
